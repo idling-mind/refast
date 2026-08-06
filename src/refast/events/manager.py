@@ -1,11 +1,12 @@
 """Event manager for routing events."""
 
-import logging
 import inspect
+import logging
 import typing
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
+
 from pydantic import BaseModel
 
 from refast.events.types import Event, EventHandler
@@ -223,6 +224,7 @@ class EventManager:
             try:
                 if model_class is not None:
                     from dataclasses import replace
+
                     validated_data = model_class.model_validate(e.data)
                     e = replace(e, data=validated_data)
                 return await handler(c, e)

@@ -102,4 +102,3 @@ class CallbackEvent(Event[Any]):
 
 # Type alias for event handlers
 EventHandler = Callable[["Context", Event], Awaitable[Any]]
-

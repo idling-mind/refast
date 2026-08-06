@@ -86,13 +86,14 @@ def _filter_callback_kwargs(
     ``ctx`` is always excluded because the router passes it as the first
     positional argument.
     """
-    from pydantic import BaseModel
     import inspect
     import typing
 
+    from pydantic import BaseModel
+
     sig = inspect.signature(callback)
     params = sig.parameters
-    
+
     try:
         hints = typing.get_type_hints(callback)
     except Exception:
@@ -107,7 +108,7 @@ def _filter_callback_kwargs(
 
         # Get annotation
         annotation = hints.get(name, param.annotation)
-        
+
         # Check if annotation is a Pydantic BaseModel subclass
         is_pydantic = False
         try:
@@ -115,7 +116,7 @@ def _filter_callback_kwargs(
                 is_pydantic = True
         except TypeError:
             pass
-        
+
         if is_pydantic:
             # Validate the parameter value
             # If name is in combined and is a dict, validate that sub-dict
@@ -651,9 +652,9 @@ class RefastRouter:
                         loc = " -> ".join(str(x) for x in err["loc"])
                         msg = err["msg"]
                         error_msgs.append(f"{loc}: {msg}" if loc else msg)
-                    
+
                     error_desc = "; ".join(error_msgs)
-                    
+
                     if self.app.debug:
                         try:
                             await websocket.send_json(
@@ -674,7 +675,7 @@ class RefastRouter:
                             )
                         except Exception as send_err:
                             logger.error(f"Failed to send validation debug message: {send_err}")
-                    
+
                     if message_type in ("callback", "event"):
                         await ctx.show_toast(
                             message="Validation Error",
@@ -746,9 +747,7 @@ class RefastRouter:
         if callback:
             ctx.set_event_data(event_data_raw)
             try:
-                kwargs = _filter_callback_kwargs(
-                    callback, event_data_raw, callback_data
-                )
+                kwargs = _filter_callback_kwargs(callback, event_data_raw, callback_data)
                 await callback(ctx, **kwargs)
                 await ctx.sync_store()
             except Exception as exc:

@@ -115,9 +115,11 @@ class TestTypedEvents:
         assert app._event_handlers["test:compat"] == handler
 
     def test_websocket_callback_validation_error(self):
-        """Test that validation error in callback over WebSocket returns a structured toast notification."""
+        """Test that validation error in callback over WebSocket returns a structured toast
+        notification."""
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
+
         from refast.components import Button
         from refast.context import Context
 
@@ -148,8 +150,8 @@ class TestTypedEvents:
                 }
             )
             # Read store_ready and page_render response
-            ws.receive_json() # page_render
-            ws.receive_json() # store_ready
+            ws.receive_json()  # page_render
+            ws.receive_json()  # store_ready
 
             # Retrieve registered callback ID from Context
             contexts = ui._router.active_contexts
@@ -176,9 +178,11 @@ class TestTypedEvents:
 
     @pytest.mark.asyncio
     async def test_custom_callback_on_error_handler(self):
-        """Test that custom callback error handler is invoked with (ctx, exc, **combined) when validation fails."""
+        """Test that custom callback error handler is invoked with (ctx, exc, **combined) when
+        validation fails."""
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
+
         from refast.components import Button
         from refast.context import Context
 
@@ -207,8 +211,8 @@ class TestTypedEvents:
 
         with client.websocket_connect("/ws") as ws:
             ws.send_json({"type": "store_init", "data": {}, "path": "/"})
-            ws.receive_json() # page_render
-            ws.receive_json() # store_ready
+            ws.receive_json()  # page_render
+            ws.receive_json()  # store_ready
 
             contexts = ui._router.active_contexts
             assert len(contexts) == 1
@@ -225,7 +229,8 @@ class TestTypedEvents:
                 }
             )
 
-            # Receive the custom success toast from the error handler (instead of default validation error)
+            # Receive the custom success toast from the error handler
+            # (instead of default validation error)
             response = ws.receive_json()
             assert response["type"] == "toast"
             assert response["message"] == "Error Handled Customly"
@@ -239,7 +244,7 @@ class TestTypedEvents:
 
     @pytest.mark.asyncio
     async def test_custom_event_on_error_handler(self):
-        """Test that custom event error handler is invoked with (ctx, exc, event) when validation fails."""
+        """Test that custom event error handler is invoked with when validation fails."""
         from refast.context import Context
 
         ui = RefastApp()
@@ -263,5 +268,3 @@ class TestTypedEvents:
         assert isinstance(error_called_with[0], ValidationError)
         assert "event" in error_called_with[1]
         assert error_called_with[1]["event"].data == invalid_data
-
-

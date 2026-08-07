@@ -279,6 +279,29 @@ rc.IconButton(
 )
 ```
 
+### `ButtonGroup` / `ButtonGroupSeparator` / `ButtonGroupText`
+
+**Signatures:**
+```python
+rc.ButtonGroup(children: ChildrenType = None, orientation: Literal['horizontal', 'vertical'] = 'horizontal', id: str | None = None, class_name: str = '', style: dict[str, Any] | None = None, parent_style: dict[str, Any] | None = None, extra_props: dict[str, Any] | None = None)
+
+rc.ButtonGroupSeparator(orientation: Literal['horizontal', 'vertical'] = 'vertical', id: str | None = None, class_name: str = '', style: dict[str, Any] | None = None, parent_style: dict[str, Any] | None = None, extra_props: dict[str, Any] | None = None)
+
+rc.ButtonGroupText(text: str | None = None, as_child: bool = False, children: ChildrenType = None, id: str | None = None, class_name: str = '', style: dict[str, Any] | None = None, parent_style: dict[str, Any] | None = None, extra_props: dict[str, Any] | None = None)
+```
+Group buttons with unified styling:
+```python
+rc.ButtonGroup(
+    orientation="horizontal",
+    children=[
+        rc.ButtonGroupText("Actions:"),
+        rc.Button("Save"),
+        rc.ButtonGroupSeparator(),
+        rc.Button("Cancel", variant="outline"),
+    ],
+)
+```
+
 ---
 
 ## 5. Input Components
@@ -418,12 +441,13 @@ rc.RadioGroup(
 
 **Signature:**
 ```python
-rc.Form(children: ChildrenType = None, on_submit: Any = None, id: str | None = None, class_name: str = '', style: dict[str, Any] | None = None, parent_style: dict[str, Any] | None = None, extra_props: dict[str, Any] | None = None)
+rc.Form(children: ChildrenType = None, on_submit: Any = None, include_disabled: bool = True, id: str | None = None, class_name: str = '', style: dict[str, Any] | None = None, parent_style: dict[str, Any] | None = None, extra_props: dict[str, Any] | None = None)
 ```
 Intercepts submit, routes to server via WebSocket:
 ```python
 rc.Form(
     on_submit=ctx.callback(handle_submit),  # ctx.event_data = form field dict
+    include_disabled=True,                  # include disabled field values in submission
     children=[
         rc.Input(name="email", label="Email", type="email"),
         rc.Input(name="password", label="Password", type="password"),
@@ -568,15 +592,16 @@ rc.DatePicker(
 
 **Signature:**
 ```python
-rc.Combobox(options: list[ComboboxOption] | None = None, value: str | list[str] | None = None, placeholder: str = 'Select...', search_placeholder: str = 'Search...', empty_text: str = 'No results found.', multiselect: bool = False, disabled: bool = False, label: str | None = None, description: str | None = None, required: bool = False, error: str | None = None, on_select: Any = None, id: str | None = None, class_name: str = '', style: dict[str, Any] | None = None, parent_style: dict[str, Any] | None = None, extra_props: dict[str, Any] | None = None)
+rc.Combobox(options: list[ComboboxOption] | None = None, value: str | list[str] | None = None, placeholder: str = 'Select...', search_placeholder: str = 'Search...', empty_text: str = 'No results found.', multiselect: bool = False, disabled: bool = False, label: str | None = None, description: str | None = None, required: bool = False, error: str | None = None, on_select: Any = None, creatable: bool = False, name: str | None = None, id: str | None = None, class_name: str = '', style: dict[str, Any] | None = None, parent_style: dict[str, Any] | None = None, extra_props: dict[str, Any] | None = None)
 ```
 ```python
 rc.Combobox(
-    options=[{"value": "react", "label": "React"}, ...],
+    options=[{"value": "react", "label": "React"}, {"value": "vue", "label": "Vue"}],
     value="react",
     placeholder="Select framework…",
     search_placeholder="Search…",
-    on_change=ctx.callback(handler),
+    creatable=True,           # allows dynamically typing and creating new options
+    on_select=ctx.callback(handler),
 )
 ```
 
@@ -888,11 +913,15 @@ rc.ConnectionStatus(
 
 ## 11. Overlay Components
 
+All overlay components inherit backdrop and modal control options:
+- `backdrop: bool = True` — Controls background backdrop overlay. Set `False` for non-dimmed backgrounds.
+- `modal: bool | None` — Controls whether focus/interaction is trapped inside the overlay.
+
 ### `Dialog`
 
 **Signatures:**
 ```python
-rc.Dialog(open: bool | None = None, default_open: bool = False, on_open_change: Any = None, title: str | None = None, description: str | None = None, confirm_label: str = 'Continue', cancel_label: str = 'Cancel', on_confirm: Any = None, on_cancel: Any = None, trigger: Any = None, variant: Literal['default', 'destructive'] = 'default', children: ChildrenType = None, id: str | None = None, class_name: str = '', style: dict[str, Any] | None = None, parent_style: dict[str, Any] | None = None, extra_props: dict[str, Any] | None = None)
+rc.Dialog(open: bool | None = None, default_open: bool = False, on_open_change: Any = None, title: str | None = None, description: str | None = None, confirm_label: str = 'Continue', cancel_label: str = 'Cancel', on_confirm: Any = None, on_cancel: Any = None, trigger: Any = None, variant: Literal['default', 'destructive'] = 'default', backdrop: bool = True, modal: bool | None = None, children: ChildrenType = None, id: str | None = None, class_name: str = '', style: dict[str, Any] | None = None, parent_style: dict[str, Any] | None = None, extra_props: dict[str, Any] | None = None)
 
 rc.DialogTrigger(children: ChildrenType = None, as_child: bool = False, id: str | None = None, class_name: str = '', style: dict[str, Any] | None = None, parent_style: dict[str, Any] | None = None, extra_props: dict[str, Any] | None = None)
 
@@ -1029,7 +1058,7 @@ rc.DropdownMenu(children=[
 
 **Signatures:**
 ```python
-rc.ScrollArea(children: ChildrenType = None, type: Literal['auto', 'always', 'scroll', 'hover'] = 'hover', scroll_hide_delay: int = 600, dir: Optional[Literal['ltr', 'rtl']] = None, stick_to_bottom: bool = False, id: str | None = None, class_name: str = '', style: dict[str, Any] | None = None, parent_style: dict[str, Any] | None = None, extra_props: dict[str, Any] | None = None)
+rc.ScrollArea(children: ChildrenType = None, type: Literal['auto', 'always', 'scroll', 'hover'] = 'hover', scroll_hide_delay: int = 600, dir: Optional[Literal['ltr', 'rtl']] = None, stick_to_bottom: bool = False, scroll_direction: Literal['both', 'vertical', 'horizontal'] = 'both', id: str | None = None, class_name: str = '', style: dict[str, Any] | None = None, parent_style: dict[str, Any] | None = None, extra_props: dict[str, Any] | None = None)
 
 rc.ScrollBar(orientation: Literal['horizontal', 'vertical'] = 'vertical', id: str | None = None, class_name: str = '', style: dict[str, Any] | None = None, parent_style: dict[str, Any] | None = None, extra_props: dict[str, Any] | None = None)
 ```
@@ -1039,7 +1068,8 @@ rc.ScrollArea(
     id="scroll-area",
     class_name="border rounded-lg p-4",
     style={"height": "500px"},
-    stick_to_bottom=True,   # auto-scrolls to new content (for streaming/chat)
+    stick_to_bottom=True,                   # auto-scrolls to bottom on new content
+    scroll_direction="vertical",            # "both" | "vertical" | "horizontal"
     children=[rc.Markdown(id="output", content="")],
 )
 ```

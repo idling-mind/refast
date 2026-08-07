@@ -28,6 +28,7 @@ ui = RefastApp(
     custom_js=["console.log('loaded')"],     # URL → <script src>; inline → <script>
     head_tags=['<meta name="description" content="...">'],
     preloaded_features=["charts", "markdown", "icons"],  # warm lazy JS chunks at startup
+    client_mode="full",                      # "full" (default) or "core" (lightweight bundle)
     extensions=[MyExtension()],              # explicit extension list
     auto_discover_extensions=True,           # default: scan entry points
 )
@@ -126,68 +127,61 @@ def search(ctx: Context):
 | `ctx.url` | `str` | Full current URL path + query string |
 | `ctx.event_data` | `dict/list/Any` | Raw event data from the frontend component |
 
+### Performance Rule: Minimizing `ctx.refresh()`
+
+> [!WARNING]
+> **Minimize `ctx.refresh()` usage as full page re-renders transmit the complete UI tree over WebSockets and introduce high latency.**
+> Always prefer targeted DOM updates (`ctx.update_props`, `ctx.replace`, `ctx.append`, `ctx.prepend`, `ctx.remove`, `ctx.update_text`). At worst, use targeted subtree re-render (`ctx.refresh(target_id=...)`). Full `ctx.refresh()` should be your **last resort**.
+
 ### Async Update Methods (call inside callback functions)
 
 ```python
-# Re-render the entire page with current state
-await ctx.refresh()
+# 1. Lightest & Targeted Updates (PREFERRED - Lowest Latency)
+await ctx.update_text("heading-id", "New Title")              # Update text string
+await ctx.update_props("btn-id", {"disabled": True})           # Update component props/styles
+await ctx.replace("card-id", NewCard(...))                     # Swap a single component subtree
+await ctx.append("list-id", NewItem(...))                      # Append child to container
+await ctx.prepend("list-id", FirstItem(...))                   # Prepend child to container
+await ctx.remove("item-id")                                    # Remove component by id
+await ctx.append_prop("output", "content", chunk)              # Incrementally append to a prop
 
-# Partial re-render — find component by id, re-run page function, replace only that subtree
+# 2. Targeted Subtree Re-render (Use when page function logic is required for a section)
 await ctx.refresh(target_id="todo-list")
 
-# SPA navigation — updates URL, re-renders new page, WebSocket stays connected
-await ctx.load("/dashboard")
+# 3. Full Page Re-render (LAST RESORT ONLY - High Latency)
+await ctx.refresh()
+
+# SPA navigation & Redirects
+await ctx.load("/dashboard")                                   # SPA load (keeps WS connection)
 await ctx.load("/page", scroll_to="section-id", scroll_behavior="smooth")
-
-# Full browser redirect (can open in new tab)
-await ctx.redirect("/external")
+await ctx.redirect("/external")                                # Full browser redirect
 await ctx.redirect("https://...", target="_blank")
-
-# DOM mutations by component id
-await ctx.replace("comp-id", NewComponent(...))
-await ctx.append("list-id", NewItem(...))
-await ctx.prepend("list-id", FirstItem(...))
-await ctx.remove("comp-id")
-
-# Prop updates on an existing component (no full re-render)
-await ctx.update_props("comp-id", {"class_name": "p-4"})
-await ctx.update_props("container", {"children": [rc.Text("New")]})
-
-# Text content update (lightest update)
-await ctx.update_text("heading-id", "New Title")
-
-# Streaming — incrementally append to a prop (e.g. Markdown, chart data)
-await ctx.append_prop("output", "content", chunk)
 
 # Toast notifications
 await ctx.show_toast("Saved!", variant="success")
 await ctx.show_toast("Error", variant="error", description="Details here")
 await ctx.show_toast("Deleted", action={"label": "Undo", "callback": ctx.callback(undo)})
 await ctx.show_toast("Loading...", variant="loading", toast_id="proc")
-await ctx.show_toast("Done!", variant="success", toast_id="proc")  # update existing toast by id
+await ctx.show_toast("Done!", variant="success", toast_id="proc")
 
-# Execute JS in the browser from a callback
+# JS interop
 await ctx.call_js("window.scrollTo({ top: 0, behavior: 'smooth' })")
 await ctx.call_js("document.getElementById(args.id)?.focus()", id="input-1")
-
-# Call a component's imperative method (bound JS)
 await ctx.call_bound_js("canvas-id", "clearCanvas")
-await ctx.call_bound_js("canvas-id", "eraseMode", True)
 ```
 
-### DOM Update Cost Reference
+### DOM Update Cost & Priority Reference
 
-| Method | Cost | Best For |
-|--------|------|----------|
-| `ctx.refresh()` | Full tree | State-driven pages |
-| `ctx.refresh(target_id=...)` | One subtree | Localised state changes |
-| `ctx.replace(id, component)` | One component | Section swap |
-| `ctx.append(id, component)` | One component | Lists, feeds, chat |
-| `ctx.prepend(id, component)` | One component | Reverse-order lists |
-| `ctx.remove(id)` | One ID | Deleting items |
-| `ctx.update_props(id, props)` | Changed props | Disable, style, clear children |
-| `ctx.update_text(id, text)` | New string | Status labels, counters |
-| `ctx.append_prop(id, prop, value)` | Value delta | Streaming text/chart data |
+| Preference | Method | Scope / Cost | Best For |
+|------------|--------|--------------|----------|
+| **1 (Best)** | `ctx.update_text(id, text)` | Single string | Status labels, counters, headers |
+| **1 (Best)** | `ctx.update_props(id, props)` | Changed props | Disabling, styling, toggling state |
+| **1 (Best)** | `ctx.append(id, comp)` / `prepend` | One component | Lists, chat messages, activity logs |
+| **1 (Best)** | `ctx.replace(id, comp)` | One component | Swapping cards or content sections |
+| **1 (Best)** | `ctx.remove(id)` | One ID | Deleting list items or alerts |
+| **1 (Best)** | `ctx.append_prop(id, prop, val)` | Prop delta | LLM text streaming, chart data points |
+| **2** | `ctx.refresh(target_id=...)` | One subtree | Localised re-render of dynamic page sections |
+| **3 (LAST RESORT)** | `ctx.refresh()` | Full tree | Full multi-state resetting (High latency!) |
 
 ---
 
@@ -245,31 +239,30 @@ def home(ctx: Context[AppState]):
 
 ## Defining Callback Functions
 
-Callbacks are top-level `async def` functions — **never** defined inside page functions:
+Callbacks are top-level `async def` functions — **never** defined inside page functions. Prefer targeted DOM update methods inside callbacks to maintain responsiveness:
 
 ```python
 async def handle_click(ctx: Context):
-    """Simple trigger — no extra args."""
-    count = ctx.state.get("count", 0)
-    ctx.state.set("count", count + 1)
-    await ctx.refresh()
+    """Simple trigger — update counter text directly."""
+    count = ctx.state.get("count", 0) + 1
+    ctx.state["count"] = count
+    await ctx.update_text("count-display", f"Count: {count}")
 
 async def delete_item(ctx: Context, item_id: int):
-    """Bound arg — item_id is pre-bound at callback creation time."""
+    """Bound arg — remove target item from DOM directly without full refresh."""
     items = ctx.state.get("items", [])
     ctx.state["items"] = [i for i in items if i["id"] != item_id]
-    await ctx.refresh()
+    await ctx.remove(f"item-{item_id}")
 
 async def submit_form(ctx: Context, email: str = "", name: str = ""):
     """Props — values come from the frontend prop store."""
-    # Called via: ctx.callback(submit_form, props=["email", "name"])
     if not email:
         await ctx.show_toast("Email required", variant="error")
         return
     await ctx.show_toast("Submitted!", variant="success")
 
 async def on_input_change(ctx: Context):
-    """Read raw event data from the component."""
+    """Read raw event data and refresh only the targeted results container."""
     value = ctx.event_data.get("value", "")
     ctx.state.set("query", value)
     await ctx.refresh(target_id="results")
@@ -311,9 +304,10 @@ uvicorn app:app --reload
 ## Common Gotchas
 
 1. **Page functions are sync, callbacks are async.** `@ui.page` handlers must be `def`, callbacks must be `async def`.
-2. **`ctx.refresh()` re-runs the page function.** State mutations before `await ctx.refresh()` are visible in the new render.
-3. **Use `ctx.refresh(target_id="...")` for partial updates** to avoid re-rendering the whole page and prevent focus loss.
+2. **Minimize `ctx.refresh()`.** Avoid calling full `ctx.refresh()` in callbacks unless absolutely necessary. Use `ctx.update_props()`, `ctx.replace()`, `ctx.remove()`, or `ctx.refresh(target_id=...)` to avoid WebSocket latency and DOM flicker.
+3. **Use `ctx.refresh(target_id="...")` for partial re-renders** when page-function rendering logic is required for a single container.
 4. **`ctx.state` resets on page refresh** (F5). Use `ctx.store.local` for browser-persistent data.
 5. **`ctx.event_data`** contains the raw payload from the component (e.g., `{"value": "hello"}` for an `Input` `on_change`).
 6. **URL params use `{name:type}` syntax** inside the route string — values land in `ctx.path_params` already coerced.
 7. **`ui.router`** is lazy — it creates the `RefastRouter` on first access, which is fine for `app.include_router(ui.router)`.
+

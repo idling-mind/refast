@@ -372,18 +372,23 @@ async def send_message(ctx: Context, user_message: str = ""):
     if not user_message.strip():
         return
     
-    # Add user message
+    # Add user message to state
     messages = ctx.state.get("messages", [])
     messages.append({"role": "user", "content": user_message})
     
-    # Add empty assistant slot
+    # Add empty assistant slot to state
     messages.append({"role": "assistant", "content": ""})
     ctx.state["messages"] = messages
     ctx.state["streaming"] = True
-    await ctx.refresh()
     
-    # Clear input
-    await ctx.update_props("user-input", {"value": ""})
+    # Append User Message Card directly to DOM (NO full ctx.refresh)
+    await ctx.append("messages", rc.Card(
+        class_name="ml-auto bg-primary/10",
+        children=[rc.Markdown(user_message)],
+    ))
+    
+    # Clear and disable input
+    await ctx.update_props("user-input", {"value": "", "disabled": True})
     
     # Stream response
     _active_streams[id(ctx)] = True
@@ -391,7 +396,7 @@ async def send_message(ctx: Context, user_message: str = ""):
 
 async def _stream_response(ctx: Context):
     try:
-        # Replace last assistant message with a streaming Markdown component
+        # Append streaming assistant message component directly to DOM
         msg_id = f"msg-{len(ctx.state.get('messages', []))}"
         await ctx.append("messages", rc.Card(
             children=[rc.Markdown(id=msg_id, content="", streaming=True)],
@@ -408,7 +413,7 @@ async def _stream_response(ctx: Context):
     finally:
         ctx.state["streaming"] = False
         _active_streams.pop(id(ctx), None)
-        await ctx.refresh()
+        await ctx.update_props("user-input", {"disabled": False})
 
 async def stop_stream(ctx: Context):
     _active_streams[id(ctx)] = False

@@ -12,6 +12,17 @@
 
 ---
 
+## ⚡ Performance Law: Minimize `ctx.refresh()`
+
+> [!CAUTION]
+> **Avoid `ctx.refresh()` whenever possible.** Full page re-renders transmit the complete UI tree over WebSockets and create heavy DOM diffing overhead, leading to high latency.
+> Always prioritize targeted DOM mutations in callbacks:
+> 1. **Best (Direct Targeted Update):** Use `ctx.update_props()`, `ctx.replace()`, `ctx.append()`, `ctx.prepend()`, `ctx.remove()`, or `ctx.update_text()`.
+> 2. **Subtree Re-render:** Use `ctx.refresh(target_id="specific-section-id")`.
+> 3. **Last Choice (Avoid):** `ctx.refresh()` with no arguments.
+
+---
+
 ## 1. Server Callbacks — `ctx.callback(fn)`
 
 The most common pattern: run an async Python function when an event fires.
@@ -23,11 +34,11 @@ rc.Button("Save", on_click=ctx.callback(save_data))
 # Callback with bound arguments (pre-bound at render time)
 rc.Button("Delete", on_click=ctx.callback(delete_item, item_id=42))
 
-# Access bound args in the handler
+# Access bound args in the handler — target the DOM update directly
 async def delete_item(ctx: Context, item_id: int):
     items = ctx.state.get("items", [])
     ctx.state["items"] = [i for i in items if i["id"] != item_id]
-    await ctx.refresh()
+    await ctx.remove(f"item-{item_id}")  # Targeted DOM removal (NO full refresh)
 ```
 
 ### Reusing One Callback for Multiple Components
@@ -51,21 +62,27 @@ This works for any component event and any number of kwargs:
 
 ```python
 # Delete buttons in a list — each bound to its own item id
-rc.Column(children=[
-    rc.Row(children=[
-        rc.Text(item["title"]),
-        rc.IconButton(
-            icon="trash",
-            on_click=ctx.callback(delete_item, item_id=item["id"]),
-        ),
-    ])
-    for item in ctx.state.get("items", [])
-])
+rc.Column(
+    id="item-list",
+    children=[
+        rc.Row(
+            id=f"item-{item['id']}",
+            children=[
+                rc.Text(item["title"]),
+                rc.IconButton(
+                    icon="trash",
+                    on_click=ctx.callback(delete_item, item_id=item["id"]),
+                ),
+            ]
+        )
+        for item in ctx.state.get("items", [])
+    ]
+)
 
 async def delete_item(ctx: Context, item_id: int):
     items = ctx.state.get("items", [])
     ctx.state["items"] = [i for i in items if i["id"] != item_id]
-    await ctx.refresh()
+    await ctx.remove(f"item-{item_id}")  # Targeted update avoids re-rendering full list
 ```
 
 The kwargs are serialised into the callback token at render time and delivered as Python keyword arguments when the event fires — no lookup tables or closures needed.
@@ -88,7 +105,7 @@ Each component fires specific event data. Access it in the callback:
 async def on_select(ctx: Context):
     value = ctx.event_data.get("value", "")
     ctx.state["selected"] = value
-    await ctx.refresh()
+    await ctx.update_text("selected-label", f"Selected: {value}")  # Targeted text update
 ```
 
 Common `ctx.event_data` shapes:
@@ -390,3 +407,25 @@ rc.KeyboardShortcut(
 ```
 
 The `KeyboardShortcut` component listens globally on the page. Add it anywhere in the component tree.
+
+---
+
+## 10. Server Typed Event Handlers — `ui.on_event()`
+
+In addition to component callbacks, Refast provides a typed event bus for global application events:
+
+```python
+from refast.events import Event
+
+# Register a global event listener on RefastApp
+@ui.on_event("user:action")
+async def handle_user_action(ctx: Context, event: Event):
+    print(f"Received event {event.type} from {event.source}: {event.data}")
+    # Respond with a targeted DOM update
+    await ctx.update_text("status-bar", f"Last action: {event.data.get('action')}")
+
+# Push custom event to the client from any callback
+async def trigger_event(ctx: Context):
+    await ctx.push_event("user:action", {"action": "exported_pdf"})
+```
+

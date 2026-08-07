@@ -58,12 +58,15 @@ await ctx.redirect("/login")
 await ctx.redirect("https://example.com", target="_blank")
 ```
 
-### `ctx.refresh()` — Re-render Current Page
+### `ctx.refresh()` — Re-render Current Page (Use with Caution)
+
+> [!WARNING]
+> Full `ctx.refresh()` causes full DOM tree re-evaluation and high WebSocket latency. Prefer targeted updates (`ctx.replace`, `ctx.update_props`) or at worst subtree re-renders (`ctx.refresh(target_id=...)`).
 
 ```python
-await ctx.refresh()                     # re-run page function, full tree
-await ctx.refresh(target_id="sidebar")  # re-render only one component subtree
+await ctx.refresh(target_id="sidebar")  # Recommended: re-render only one component subtree
 await ctx.refresh(path="/settings")     # navigate + re-render (SPA, no reload)
+await ctx.refresh()                     # Last resort: re-run page function for full tree
 ```
 
 ### `Link` Component — Declarative Navigation

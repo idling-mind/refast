@@ -57,9 +57,13 @@ if __name__ == "__main__":
 
 1. **Page functions are sync** — they return a component tree. Run on initial page load and on `await ctx.refresh()`.
 2. **Callbacks are async** — they mutate `ctx.state`, then push targeted DOM updates back to the browser.
-3. **Components have `id`s** — assign `id="my-id"` to any component to target it with `ctx.replace()`, `ctx.append()`, `ctx.update_props()`, etc.
-4. **Prop store** — use `ctx.save_prop("key")` on input `on_change` to capture values client-side without a server roundtrip; retrieve them via `ctx.callback(fn, props=["key"])`.
-5. **State lifetime** — `ctx.state` lives for the WebSocket connection. Use `ctx.store.local` for browser-persistent data.
+3. **Minimize `ctx.refresh()` for low latency** — Full page re-renders transmit the complete UI tree over WebSocket and cause DOM re-creation overhead.
+   - **1st Choice (Best/Fastest):** Use targeted DOM updates: `ctx.update_props()`, `ctx.replace()`, `ctx.append()`, `ctx.prepend()`, `ctx.remove()`, or `ctx.update_text()`.
+   - **2nd Choice:** Subtree re-render: `ctx.refresh(target_id="my-subtree-id")`.
+   - **Last Choice (Avoid):** Full re-render: `ctx.refresh()`.
+4. **Components have `id`s** — assign `id="my-id"` to any component to target it with `ctx.replace()`, `ctx.append()`, `ctx.update_props()`, etc.
+5. **Prop store** — use `ctx.save_prop("key")` on input `on_change` to capture values client-side without a server roundtrip; retrieve them via `ctx.callback(fn, props=["key"])`.
+6. **State lifetime** — `ctx.state` lives for the WebSocket connection. Use `ctx.store.local` for browser-persistent data.
 
 ---
 
@@ -70,3 +74,4 @@ if __name__ == "__main__":
 - **Handling user input / forms** → read `03-events-callbacks.md`
 - **AI output, live charts, long tasks** → read `04-streaming-advanced.md`
 - **Adding pages, sidebar nav, breadcrumbs** → read `05-navigation-structure.md`
+

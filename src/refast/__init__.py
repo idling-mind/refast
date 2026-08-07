@@ -20,7 +20,7 @@ from refast.store import BrowserStore, JSONEncoder, LocalStore, SessionStore, St
 from refast.theme import Theme, ThemeColors, ThemeMode
 from refast.utils.temp_file_store import DiskFileStore, FileInfo, MemoryFileStore, TempFileStore
 
-__version__ = "0.1.0"
+__version__ = "0.11.0"
 __all__ = [
     "RefastApp",
     "Context",

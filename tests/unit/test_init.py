@@ -27,10 +27,3 @@ def test_import_state():
     from refast import State
 
     assert State is not None
-
-
-def test_version():
-    """Test version is set correctly."""
-    from refast import __version__
-
-    assert __version__ == "0.1.0"

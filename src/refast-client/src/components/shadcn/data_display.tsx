@@ -942,12 +942,16 @@ const TabsContext = React.createContext<TabsContextValue | null>(null);
 interface TabsProps {
   id?: string;
   className?: string;
+  style?: React.CSSProperties;
   defaultValue?: string;
   value?: string;
   onValueChange?: (value: string) => void;
   direction?: 'horizontal' | 'vertical';
   size?: TabsSize;
   gap?: number;
+  tabListClassName?: string;
+  tabListStyle?: React.CSSProperties;
+  stretch?: boolean;
   children?: React.ReactNode;
   'data-refast-id'?: string;
 }
@@ -959,12 +963,16 @@ interface TabsProps {
 export function Tabs({
   id,
   className,
+  style,
   defaultValue = '',
   value,
   onValueChange,
   direction = 'horizontal',
   size = 'md',
   gap,
+  tabListClassName,
+  tabListStyle,
+  stretch = false,
   children,
   'data-refast-id': dataRefastId,
 }: TabsProps): React.ReactElement<any> {
@@ -1032,23 +1040,28 @@ export function Tabs({
 
   const sc = TABS_SIZE_CONFIG[size] ?? TABS_SIZE_CONFIG.md;
   const isVertical = direction === 'vertical';
-  const listStyle = gap != null ? { padding: `${gap}px` } : undefined;
+  const baseListStyle = gap != null ? { padding: `${gap}px` } : undefined;
+  const mergedListStyle = { ...baseListStyle, ...tabListStyle };
 
   return (
     <TabsContext.Provider value={contextValue}>
       <div
         id={id}
         className={cn(isVertical ? 'flex flex-row items-start gap-2 w-full' : 'w-full', className)}
+        style={style}
         data-refast-id={dataRefastId}
       >
         {/* Tab buttons */}
         <div
           className={cn(
-            'items-center justify-center rounded-md bg-muted text-muted-foreground',
-            isVertical ? 'inline-flex flex-col' : 'inline-flex',
+            'rounded-md bg-muted text-muted-foreground',
+            isVertical 
+              ? 'inline-flex flex-col items-stretch justify-start' 
+              : (stretch ? 'flex w-full items-center justify-center' : 'inline-flex items-center justify-center'),
             gap == null ? sc.listPad : '',
+            tabListClassName,
           )}
-          style={listStyle}
+          style={mergedListStyle}
         >
           {tabMeta.map((tab) => {
             const isActive = activeTab === tab.value;
@@ -1060,10 +1073,13 @@ export function Tabs({
                 onClick={() => !tab.disabled && handleTabChange(tab.value)}
                 disabled={tab.disabled}
                 className={cn(
-                  'inline-flex items-center justify-center whitespace-nowrap rounded-sm font-medium ring-offset-background transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50',
+                  'inline-flex items-center whitespace-nowrap rounded-sm font-medium ring-offset-background transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50',
                   sc.textClass,
                   isActive ? 'bg-background text-foreground shadow-sm' : 'hover:bg-background/50',
                   iconOnly ? sc.squareSize : cn('gap-1.5', sc.btnPx, sc.btnPy),
+                  isVertical 
+                    ? (iconOnly ? 'justify-center self-center' : 'justify-start w-full') 
+                    : (stretch ? 'justify-center flex-1' : 'justify-center'),
                 )}
               >
                 {tab.icon ? <Icon name={tab.icon} size={sc.iconSize} /> : null}

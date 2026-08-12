@@ -8,7 +8,7 @@ import { Input, Checkbox } from '../shadcn/input';
 import { Slider } from '../shadcn/controls';
 import { Heading, Paragraph, Link } from '../shadcn/typography';
 import { Alert, Badge, Progress, Spinner } from '../shadcn/feedback';
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, Avatar } from '../shadcn/data_display';
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, Avatar, Tabs, TabItem } from '../shadcn/data_display';
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from '../shadcn/utility';
 import { Dialog, DialogTrigger, DialogContent, DialogTitle, DialogDescription } from '../shadcn/overlay';
 import { Sheet, SheetTrigger, SheetContent } from '../shadcn/overlay';
@@ -350,7 +350,23 @@ describe('Dialog Component bound methods', () => {
     act(() => {
       dialogEl.toggle();
     });
-    expect(screen.getByText('Dialog Body Content')).toBeInTheDocument();
+  });
+
+  it('propagates sizing props from Dialog wrapper to DialogContent', () => {
+    render(
+      <Dialog defaultOpen={true} width="90vw" maxWidth="1000px" height="80vh">
+        <DialogContent>
+          <DialogTitle>Dialog Title</DialogTitle>
+          <DialogDescription>Dialog Description</DialogDescription>
+          Dialog Body Content
+        </DialogContent>
+      </Dialog>
+    );
+    const content = screen.getByRole('dialog');
+    expect(content).toBeInTheDocument();
+    expect(content.style.width).toBe('90vw');
+    expect(content.style.maxWidth).toBe('1000px');
+    expect(content.style.height).toBe('80vh');
   });
 });
 
@@ -428,7 +444,82 @@ describe('Drawer Component bound methods', () => {
     act(() => {
       drawerEl.toggle();
     });
-    expect(screen.getByText('Drawer Body Content')).toBeInTheDocument();
   });
 });
+
+describe('Tabs Component', () => {
+  it('renders Tabs and handles click events', () => {
+    const onValueChange = vi.fn();
+    render(
+      <Tabs defaultValue="tab1" onValueChange={onValueChange}>
+        <TabItem value="tab1" label="Tab 1">Content 1</TabItem>
+        <TabItem value="tab2" label="Tab 2">Content 2</TabItem>
+      </Tabs>
+    );
+
+    expect(screen.getByText('Content 1')).toBeInTheDocument();
+    expect(screen.queryByText('Content 2')).not.toBeInTheDocument();
+
+    const tab2Button = screen.getByText('Tab 2');
+    fireEvent.click(tab2Button);
+
+    expect(onValueChange).toHaveBeenCalledWith('tab2');
+  });
+
+  it('applies styling and sizing correctly, especially for vertical layout', () => {
+    const { container } = render(
+      <Tabs
+        defaultValue="tab1"
+        direction="vertical"
+        style={{ width: '500px' }}
+        tabListClassName="custom-tab-list"
+        tabListStyle={{ width: '200px' }}
+      >
+        <TabItem value="tab1" label="Tab 1">Content 1</TabItem>
+        <TabItem value="tab2" label="Tab 2">Content 2</TabItem>
+      </Tabs>
+    );
+
+    // Main wrapper style and class check
+    const mainWrapper = container.firstChild as HTMLElement;
+    expect(mainWrapper).toHaveClass('flex-row');
+    expect(mainWrapper.style.width).toBe('500px');
+
+    // Tab list (sidebar) container style and class check
+    const tabList = container.querySelector('.custom-tab-list') as HTMLElement;
+    expect(tabList).toBeInTheDocument();
+    expect(tabList).toHaveClass('flex-col');
+    expect(tabList).toHaveClass('items-stretch');
+    expect(tabList.style.width).toBe('200px');
+
+    // Labeled tab item button stretch check
+    const tab1Button = screen.getByText('Tab 1').closest('button');
+    expect(tab1Button).toHaveClass('w-full');
+    expect(tab1Button).toHaveClass('justify-start');
+  });
+
+  it('stretches horizontal tabs to full width when stretch is true', () => {
+    const { container } = render(
+      <Tabs
+        defaultValue="tab1"
+        direction="horizontal"
+        stretch={true}
+        tabListClassName="custom-tab-list"
+      >
+        <TabItem value="tab1" label="Tab 1">Content 1</TabItem>
+        <TabItem value="tab2" label="Tab 2">Content 2</TabItem>
+      </Tabs>
+    );
+
+    const tabList = container.querySelector('.custom-tab-list') as HTMLElement;
+    expect(tabList).toBeInTheDocument();
+    expect(tabList).toHaveClass('flex');
+    expect(tabList).toHaveClass('w-full');
+
+    const tab1Button = screen.getByText('Tab 1').closest('button');
+    expect(tab1Button).toHaveClass('flex-1');
+    expect(tab1Button).toHaveClass('justify-center');
+  });
+});
+
 

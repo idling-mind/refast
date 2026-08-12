@@ -930,6 +930,12 @@ class Tabs(Component):
         value: Controlled active tab value. Pair with ``on_value_change``.
         on_value_change: Callback fired when the active tab changes.
             ``ctx.event_data`` is the new tab value string.
+        direction: Layout direction, either "horizontal" or "vertical". Default is "horizontal".
+        size: Size of the tab triggers, one of "xs", "sm", "md", "lg", "xl". Default is "md".
+        gap: Gap in pixels between tab buttons.
+        tab_list_class_name: Additional CSS class names for the tab buttons list container.
+        tab_list_style: Inline styles for the tab buttons list container.
+        stretch: Whether triggers should stretch to fill the horizontal width (horizontal layout) or vertical list container width.
         id: Optional HTML element id.
         class_name: Additional CSS class names.
     """
@@ -945,6 +951,9 @@ class Tabs(Component):
         direction: Literal["horizontal", "vertical"] = "horizontal",
         size: ComponentSize = "md",
         gap: int | None = None,
+        tab_list_class_name: str = "",
+        tab_list_style: dict[str, Any] | None = None,
+        stretch: bool = False,
         id: str | None = None,
         class_name: str = "",
         style: dict[str, Any] | None = None,
@@ -965,6 +974,9 @@ class Tabs(Component):
         self.direction = direction
         self.size = size
         self.gap = gap
+        self.tab_list_class_name = tab_list_class_name
+        self.tab_list_style = tab_list_style
+        self.stretch = stretch
 
     def render(self) -> dict[str, Any]:
         props: dict[str, Any] = {
@@ -973,6 +985,9 @@ class Tabs(Component):
             "direction": self.direction,
             "size": self.size,
             "gap": self.gap,
+            "tab_list_class_name": self.tab_list_class_name,
+            "tab_list_style": self.tab_list_style,
+            "stretch": self.stretch,
             "class_name": self.class_name,
             **self._serialize_extra_props(),
         }

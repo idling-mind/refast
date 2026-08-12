@@ -18,6 +18,10 @@ import { Icon } from './icon';
 interface OverlayContextType {
   backdrop?: boolean;
   isModal?: boolean;
+  width?: string;
+  height?: string;
+  maxWidth?: string;
+  maxHeight?: string;
 }
 
 const OverlayContext = React.createContext<OverlayContextType>({ backdrop: true, isModal: true });
@@ -113,6 +117,10 @@ export interface DialogProps extends BaseProps, ChildrenProp {
   variant?: 'default' | 'destructive';
   backdrop?: boolean;
   modal?: boolean;
+  width?: string;
+  height?: string;
+  maxWidth?: string;
+  maxHeight?: string;
 }
 
 export function Dialog({
@@ -133,6 +141,10 @@ export function Dialog({
   children,
   backdrop = true,
   modal,
+  width,
+  height,
+  maxWidth,
+  maxHeight,
   ...props
 }: DialogProps) {
   const { open, handleOpenChange, wrapperRef } = useBoundOverlay({
@@ -153,6 +165,14 @@ export function Dialog({
   };
 
   const isModal = modal ?? backdrop;
+
+  const contentStyle = {
+    ...style,
+    ...(width !== undefined && { width }),
+    ...(height !== undefined && { height }),
+    ...(maxWidth !== undefined ? { maxWidth } : (width !== undefined && { maxWidth: 'none' })),
+    ...(maxHeight !== undefined ? { maxHeight } : (height !== undefined && { maxHeight: 'none' })),
+  };
 
   const renderContent = () => {
     if (!trigger && children && React.Children.count(children) > 0) {
@@ -182,7 +202,8 @@ export function Dialog({
           )}
           <DialogPrimitive.Content
             className={cn(
-              'fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4',
+              'fixed left-[50%] top-[50%] z-50 w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4',
+              (className?.includes('flex') || height !== undefined) ? 'flex flex-col' : 'grid',
               'border bg-background p-6 shadow-lg duration-200',
               'data-[state=open]:animate-in data-[state=closed]:animate-out',
               'data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
@@ -193,7 +214,7 @@ export function Dialog({
               !backdrop && 'shadow-2xl border-2',
               className
             )}
-            style={style}
+            style={contentStyle}
             onPointerDownOutside={(e) => {
               if (!isModal) {
                 e.preventDefault();
@@ -258,7 +279,7 @@ export function Dialog({
 
   return (
     <div id={id} ref={wrapperRef} style={{ display: 'contents' }}>
-      <OverlayContext.Provider value={{ backdrop, isModal }}>
+      <OverlayContext.Provider value={{ backdrop, isModal, width, height, maxWidth, maxHeight }}>
         {renderContent()}
       </OverlayContext.Provider>
     </div>
@@ -292,13 +313,36 @@ export function DialogTrigger({
 
 export interface DialogContentProps extends ChildrenProp {
   className?: string;
+  style?: React.CSSProperties;
+  width?: string;
+  height?: string;
+  maxWidth?: string;
+  maxHeight?: string;
 }
 
 export function DialogContent({
   className,
+  style,
+  width: contentWidth,
+  height: contentHeight,
+  maxWidth: contentMaxWidth,
+  maxHeight: contentMaxHeight,
   children,
 }: DialogContentProps) {
-  const { backdrop, isModal } = React.useContext(OverlayContext);
+  const { backdrop, isModal, width: contextWidth, height: contextHeight, maxWidth: contextMaxWidth, maxHeight: contextMaxHeight } = React.useContext(OverlayContext);
+  const width = contentWidth ?? contextWidth;
+  const height = contentHeight ?? contextHeight;
+  const maxWidth = contentMaxWidth ?? contextMaxWidth;
+  const maxHeight = contentMaxHeight ?? contextMaxHeight;
+
+  const contentStyle = {
+    ...style,
+    ...(width !== undefined && { width }),
+    ...(height !== undefined && { height }),
+    ...(maxWidth !== undefined ? { maxWidth } : (width !== undefined && { maxWidth: 'none' })),
+    ...(maxHeight !== undefined ? { maxHeight } : (height !== undefined && { maxHeight: 'none' })),
+  };
+
   return (
     <DialogPrimitive.Portal>
       {backdrop && (
@@ -312,7 +356,8 @@ export function DialogContent({
       )}
       <DialogPrimitive.Content
         className={cn(
-          'fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4',
+          'fixed left-[50%] top-[50%] z-50 w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4',
+          (className?.includes('flex') || height !== undefined) ? 'flex flex-col' : 'grid',
           'border bg-background p-6 shadow-lg duration-200',
           'data-[state=open]:animate-in data-[state=closed]:animate-out',
           'data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
@@ -323,6 +368,7 @@ export function DialogContent({
           !backdrop && 'shadow-2xl border-2',
           className
         )}
+        style={contentStyle}
         onPointerDownOutside={(e) => {
           if (!isModal) {
             e.preventDefault();
@@ -475,6 +521,10 @@ export interface SheetProps extends BaseProps, ChildrenProp {
   onOpenChange?: (open: boolean) => void;
   backdrop?: boolean;
   modal?: boolean;
+  width?: string;
+  height?: string;
+  maxWidth?: string;
+  maxHeight?: string;
 }
 
 export function Sheet({
@@ -487,6 +537,10 @@ export function Sheet({
   children,
   backdrop = true,
   modal,
+  width,
+  height,
+  maxWidth,
+  maxHeight,
   ...props
 }: SheetProps) {
   const { open, handleOpenChange, wrapperRef } = useBoundOverlay({
@@ -500,7 +554,7 @@ export function Sheet({
 
   return (
     <div id={id} ref={wrapperRef} style={{ display: 'contents', ...style }} className={className} {...props}>
-      <OverlayContext.Provider value={{ backdrop, isModal }}>
+      <OverlayContext.Provider value={{ backdrop, isModal, width, height, maxWidth, maxHeight }}>
         <SheetPrimitive.Root
           open={open}
           defaultOpen={defaultOpen}
@@ -565,14 +619,37 @@ export function SheetClose({
 export interface SheetContentProps extends ChildrenProp {
   side?: 'top' | 'right' | 'bottom' | 'left';
   className?: string;
+  style?: React.CSSProperties;
+  width?: string;
+  height?: string;
+  maxWidth?: string;
+  maxHeight?: string;
 }
 
 export function SheetContent({
   side = 'right',
   className,
+  style,
+  width: contentWidth,
+  height: contentHeight,
+  maxWidth: contentMaxWidth,
+  maxHeight: contentMaxHeight,
   children,
 }: SheetContentProps) {
-  const { backdrop, isModal } = React.useContext(OverlayContext);
+  const { backdrop, isModal, width: contextWidth, height: contextHeight, maxWidth: contextMaxWidth, maxHeight: contextMaxHeight } = React.useContext(OverlayContext);
+  const width = contentWidth ?? contextWidth;
+  const height = contentHeight ?? contextHeight;
+  const maxWidth = contentMaxWidth ?? contextMaxWidth;
+  const maxHeight = contentMaxHeight ?? contextMaxHeight;
+
+  const contentStyle = {
+    ...style,
+    ...(width !== undefined && { width }),
+    ...(height !== undefined && { height }),
+    ...(maxWidth !== undefined ? { maxWidth } : (width !== undefined && { maxWidth: 'none' })),
+    ...(maxHeight !== undefined ? { maxHeight } : (height !== undefined && { maxHeight: 'none' })),
+  };
+
   const sideClasses = {
     top: 'inset-x-0 top-0 border-b data-[state=closed]:slide-out-to-top data-[state=open]:slide-in-from-top',
     bottom: 'inset-x-0 bottom-0 border-t data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom',
@@ -596,10 +673,12 @@ export function SheetContent({
           'fixed z-50 gap-4 bg-background p-6 shadow-lg transition ease-in-out',
           'data-[state=open]:animate-in data-[state=closed]:animate-out',
           'data-[state=closed]:duration-300 data-[state=open]:duration-500',
+          className?.includes('grid') ? 'grid' : 'flex flex-col',
           sideClasses[side],
           !backdrop && 'shadow-2xl border-2',
           className
         )}
+        style={contentStyle}
         onPointerDownOutside={(e) => {
           if (!isModal) {
             e.preventDefault();
@@ -718,6 +797,10 @@ export interface DrawerProps extends BaseProps, ChildrenProp {
   shouldScaleBackground?: boolean;
   backdrop?: boolean;
   modal?: boolean;
+  width?: string;
+  height?: string;
+  maxWidth?: string;
+  maxHeight?: string;
 }
 
 export function Drawer({
@@ -733,6 +816,10 @@ export function Drawer({
   children,
   backdrop = true,
   modal,
+  width,
+  height,
+  maxWidth,
+  maxHeight,
   ...props
 }: DrawerProps) {
   const { open, handleOpenChange, wrapperRef } = useBoundOverlay({
@@ -743,6 +830,14 @@ export function Drawer({
   });
 
   const isModal = modal ?? backdrop;
+
+  const contentStyle = {
+    ...style,
+    ...(width !== undefined && { width }),
+    ...(height !== undefined && { height }),
+    ...(maxWidth !== undefined ? { maxWidth } : (width !== undefined && { maxWidth: 'none' })),
+    ...(maxHeight !== undefined ? { maxHeight } : (height !== undefined && { maxHeight: 'none' })),
+  };
 
   const renderContent = () => {
     if (children && React.Children.count(children) > 0) {
@@ -767,13 +862,14 @@ export function Drawer({
           )}
           <DialogPrimitive.Content
             className={cn(
-              'fixed inset-x-0 bottom-0 z-50 mt-24 flex h-auto flex-col rounded-t-[10px] border bg-background',
+              'fixed inset-x-0 bottom-0 z-50 mt-24 rounded-t-[10px] border bg-background',
+              className?.includes('grid') ? 'grid' : 'flex h-auto flex-col',
               'data-[state=open]:animate-in data-[state=closed]:animate-out',
               'data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom',
               !backdrop && 'shadow-2xl border-2',
               className
             )}
-            style={style}
+            style={contentStyle}
             onPointerDownOutside={(e) => {
               if (!isModal) {
                 e.preventDefault();
@@ -808,7 +904,7 @@ export function Drawer({
 
   return (
     <div id={id} ref={wrapperRef} style={{ display: 'contents' }}>
-      <OverlayContext.Provider value={{ backdrop, isModal }}>
+      <OverlayContext.Provider value={{ backdrop, isModal, width, height, maxWidth, maxHeight }}>
         {renderContent()}
       </OverlayContext.Provider>
     </div>
@@ -842,10 +938,36 @@ export function DrawerTrigger({
 
 export interface DrawerContentProps extends ChildrenProp {
   className?: string;
+  style?: React.CSSProperties;
+  width?: string;
+  height?: string;
+  maxWidth?: string;
+  maxHeight?: string;
 }
 
-export function DrawerContent({ className, children }: DrawerContentProps) {
-  const { backdrop, isModal } = React.useContext(OverlayContext);
+export function DrawerContent({
+  className,
+  style,
+  width: contentWidth,
+  height: contentHeight,
+  maxWidth: contentMaxWidth,
+  maxHeight: contentMaxHeight,
+  children,
+}: DrawerContentProps) {
+  const { backdrop, isModal, width: contextWidth, height: contextHeight, maxWidth: contextMaxWidth, maxHeight: contextMaxHeight } = React.useContext(OverlayContext);
+  const width = contentWidth ?? contextWidth;
+  const height = contentHeight ?? contextHeight;
+  const maxWidth = contentMaxWidth ?? contextMaxWidth;
+  const maxHeight = contentMaxHeight ?? contextMaxHeight;
+
+  const contentStyle = {
+    ...style,
+    ...(width !== undefined && { width }),
+    ...(height !== undefined && { height }),
+    ...(maxWidth !== undefined ? { maxWidth } : (width !== undefined && { maxWidth: 'none' })),
+    ...(maxHeight !== undefined ? { maxHeight } : (height !== undefined && { maxHeight: 'none' })),
+  };
+
   return (
     <DialogPrimitive.Portal>
       {backdrop && (
@@ -859,12 +981,14 @@ export function DrawerContent({ className, children }: DrawerContentProps) {
       )}
       <DialogPrimitive.Content
         className={cn(
-          'fixed inset-x-0 bottom-0 z-50 mt-24 flex h-auto flex-col rounded-t-[10px] border bg-background',
+          'fixed inset-x-0 bottom-0 z-50 mt-24 rounded-t-[10px] border bg-background',
+          className?.includes('grid') ? 'grid' : 'flex h-auto flex-col',
           'data-[state=open]:animate-in data-[state=closed]:animate-out',
           'data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom',
           !backdrop && 'shadow-2xl border-2',
           className
         )}
+        style={contentStyle}
         onPointerDownOutside={(e) => {
           if (!isModal) {
             e.preventDefault();

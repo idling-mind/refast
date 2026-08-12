@@ -218,6 +218,25 @@ class TestTabs:
         assert rendered["props"]["value"] == "tab2"
         assert rendered["props"]["on_value_change"] == {"callbackId": "cb-123"}
 
+    def test_tabs_extra_props(self):
+        """Test Tabs additional props like tab_list_class_name, tab_list_style."""
+        tabs = Tabs(
+            default_value="tab1",
+            direction="vertical",
+            size="lg",
+            gap=8,
+            tab_list_class_name="custom-class",
+            tab_list_style={"width": "200px"},
+            stretch=True,
+        )
+        rendered = tabs.render()
+        assert rendered["props"]["direction"] == "vertical"
+        assert rendered["props"]["size"] == "lg"
+        assert rendered["props"]["gap"] == 8
+        assert rendered["props"]["tab_list_class_name"] == "custom-class"
+        assert rendered["props"]["tab_list_style"] == {"width": "200px"}
+        assert rendered["props"]["stretch"] is True
+
 
 class TestTabItem:
     """Tests for TabItem component."""

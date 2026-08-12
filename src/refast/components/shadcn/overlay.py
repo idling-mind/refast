@@ -90,6 +90,10 @@ class Dialog(OverlayComponent):
         variant: Literal["default", "destructive"] = "default",
         backdrop: bool = True,
         modal: bool | None = None,
+        width: str | None = None,
+        height: str | None = None,
+        max_width: str | None = None,
+        max_height: str | None = None,
         children: ChildrenType = None,
         id: str | None = None,
         class_name: str = "",
@@ -117,6 +121,10 @@ class Dialog(OverlayComponent):
         self.on_cancel = on_cancel
         self.trigger = trigger
         self.variant = variant
+        self.width = width
+        self.height = height
+        self.max_width = max_width
+        self.max_height = max_height
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
@@ -141,6 +149,14 @@ class Dialog(OverlayComponent):
             props["trigger"] = (
                 self.trigger.render() if hasattr(self.trigger, "render") else self.trigger
             )
+        if self.width is not None:
+            props["width"] = self.width
+        if self.height is not None:
+            props["height"] = self.height
+        if self.max_width is not None:
+            props["max_width"] = self.max_width
+        if self.max_height is not None:
+            props["max_height"] = self.max_height
 
         return {
             "type": self.component_type,
@@ -196,6 +212,10 @@ class DialogContent(Component):
     def __init__(
         self,
         children: ChildrenType = None,
+        width: str | None = None,
+        height: str | None = None,
+        max_width: str | None = None,
+        max_height: str | None = None,
         id: str | None = None,
         class_name: str = "",
         style: dict[str, Any] | None = None,
@@ -209,16 +229,30 @@ class DialogContent(Component):
             parent_style=parent_style,
             extra_props=extra_props,
         )
+        self.width = width
+        self.height = height
+        self.max_width = max_width
+        self.max_height = max_height
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
+        props = {
+            "class_name": self.class_name,
+            **self._serialize_extra_props(),
+        }
+        if self.width is not None:
+            props["width"] = self.width
+        if self.height is not None:
+            props["height"] = self.height
+        if self.max_width is not None:
+            props["max_width"] = self.max_width
+        if self.max_height is not None:
+            props["max_height"] = self.max_height
+
         return {
             "type": self.component_type,
             "id": self.id,
-            "props": {
-                "class_name": self.class_name,
-                **self._serialize_extra_props(),
-            },
+            "props": props,
             "children": self._render_children(),
         }
 
@@ -479,6 +513,10 @@ class Sheet(OverlayComponent):
         on_open_change: Any = None,
         backdrop: bool = True,
         modal: bool | None = None,
+        width: str | None = None,
+        height: str | None = None,
+        max_width: str | None = None,
+        max_height: str | None = None,
         children: ChildrenType = None,
         id: str | None = None,
         class_name: str = "",
@@ -498,6 +536,10 @@ class Sheet(OverlayComponent):
             parent_style=parent_style,
             extra_props=extra_props,
         )
+        self.width = width
+        self.height = height
+        self.max_width = max_width
+        self.max_height = max_height
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
@@ -506,6 +548,14 @@ class Sheet(OverlayComponent):
             **self._serialize_extra_props(),
         }
         self._serialize_overlay_props(props)
+        if self.width is not None:
+            props["width"] = self.width
+        if self.height is not None:
+            props["height"] = self.height
+        if self.max_width is not None:
+            props["max_width"] = self.max_width
+        if self.max_height is not None:
+            props["max_height"] = self.max_height
 
         return {
             "type": self.component_type,
@@ -600,6 +650,10 @@ class SheetContent(Component):
         self,
         children: ChildrenType = None,
         side: Literal["top", "right", "bottom", "left"] = "right",
+        width: str | None = None,
+        height: str | None = None,
+        max_width: str | None = None,
+        max_height: str | None = None,
         id: str | None = None,
         class_name: str = "",
         style: dict[str, Any] | None = None,
@@ -614,17 +668,31 @@ class SheetContent(Component):
             extra_props=extra_props,
         )
         self.side = side
+        self.width = width
+        self.height = height
+        self.max_width = max_width
+        self.max_height = max_height
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
+        props = {
+            "side": self.side,
+            "class_name": self.class_name,
+            **self._serialize_extra_props(),
+        }
+        if self.width is not None:
+            props["width"] = self.width
+        if self.height is not None:
+            props["height"] = self.height
+        if self.max_width is not None:
+            props["max_width"] = self.max_width
+        if self.max_height is not None:
+            props["max_height"] = self.max_height
+
         return {
             "type": self.component_type,
             "id": self.id,
-            "props": {
-                "side": self.side,
-                "class_name": self.class_name,
-                **self._serialize_extra_props(),
-            },
+            "props": props,
             "children": self._render_children(),
         }
 
@@ -1891,6 +1959,10 @@ class Drawer(OverlayComponent):
         description: str | None = None,
         backdrop: bool = True,
         modal: bool | None = None,
+        width: str | None = None,
+        height: str | None = None,
+        max_width: str | None = None,
+        max_height: str | None = None,
         children: ChildrenType = None,
         id: str | None = None,
         class_name: str = "",
@@ -1913,6 +1985,10 @@ class Drawer(OverlayComponent):
         self.should_scale_background = should_scale_background
         self.title = title
         self.description = description
+        self.width = width
+        self.height = height
+        self.max_width = max_width
+        self.max_height = max_height
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
@@ -1927,6 +2003,14 @@ class Drawer(OverlayComponent):
             props["title"] = self.title
         if self.description is not None:
             props["description"] = self.description
+        if self.width is not None:
+            props["width"] = self.width
+        if self.height is not None:
+            props["height"] = self.height
+        if self.max_width is not None:
+            props["max_width"] = self.max_width
+        if self.max_height is not None:
+            props["max_height"] = self.max_height
 
         return {
             "type": self.component_type,
@@ -1982,6 +2066,10 @@ class DrawerContent(Component):
     def __init__(
         self,
         children: ChildrenType = None,
+        width: str | None = None,
+        height: str | None = None,
+        max_width: str | None = None,
+        max_height: str | None = None,
         id: str | None = None,
         class_name: str = "",
         style: dict[str, Any] | None = None,
@@ -1995,16 +2083,30 @@ class DrawerContent(Component):
             parent_style=parent_style,
             extra_props=extra_props,
         )
+        self.width = width
+        self.height = height
+        self.max_width = max_width
+        self.max_height = max_height
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
+        props = {
+            "class_name": self.class_name,
+            **self._serialize_extra_props(),
+        }
+        if self.width is not None:
+            props["width"] = self.width
+        if self.height is not None:
+            props["height"] = self.height
+        if self.max_width is not None:
+            props["max_width"] = self.max_width
+        if self.max_height is not None:
+            props["max_height"] = self.max_height
+
         return {
             "type": self.component_type,
             "id": self.id,
-            "props": {
-                "class_name": self.class_name,
-                **self._serialize_extra_props(),
-            },
+            "props": props,
             "children": self._render_children(),
         }
 

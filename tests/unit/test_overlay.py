@@ -88,6 +88,26 @@ class TestDialog:
         rendered = dialog.render()
         assert rendered["props"]["on_open_change"] == {"callbackId": "cb-123"}
 
+    def test_dialog_sizing_serialization(self):
+        """Test Dialog width, height, max_width, and max_height serialization."""
+        dialog = Dialog(width="400px", height="300px", max_width="500px", max_height="600px")
+        rendered = dialog.render()
+        assert rendered["props"]["width"] == "400px"
+        assert rendered["props"]["height"] == "300px"
+        assert rendered["props"]["max_width"] == "500px"
+        assert rendered["props"]["max_height"] == "600px"
+
+    def test_dialog_content_sizing_serialization(self):
+        """Test DialogContent width, height, max_width, and max_height serialization."""
+        content = DialogContent(
+            width="400px", height="300px", max_width="500px", max_height="600px"
+        )
+        rendered = content.render()
+        assert rendered["props"]["width"] == "400px"
+        assert rendered["props"]["height"] == "300px"
+        assert rendered["props"]["max_width"] == "500px"
+        assert rendered["props"]["max_height"] == "600px"
+
 
 class TestSheet:
     """Tests for Sheet component."""
@@ -140,6 +160,24 @@ class TestSheet:
         sheet = Sheet(on_open_change=cb)
         rendered = sheet.render()
         assert rendered["props"]["on_open_change"] == {"callbackId": "cb-123"}
+
+    def test_sheet_sizing_serialization(self):
+        """Test Sheet width, height, max_width, and max_height serialization."""
+        sheet = Sheet(width="400px", height="300px", max_width="500px", max_height="600px")
+        rendered = sheet.render()
+        assert rendered["props"]["width"] == "400px"
+        assert rendered["props"]["height"] == "300px"
+        assert rendered["props"]["max_width"] == "500px"
+        assert rendered["props"]["max_height"] == "600px"
+
+    def test_sheet_content_sizing_serialization(self):
+        """Test SheetContent width, height, max_width, and max_height serialization."""
+        content = SheetContent(width="400px", height="300px", max_width="500px", max_height="600px")
+        rendered = content.render()
+        assert rendered["props"]["width"] == "400px"
+        assert rendered["props"]["height"] == "300px"
+        assert rendered["props"]["max_width"] == "500px"
+        assert rendered["props"]["max_height"] == "600px"
 
 
 class TestDrawer:
@@ -199,6 +237,26 @@ class TestDrawer:
         close = DrawerClose()
         rendered = close.render()
         assert rendered["type"] == "DrawerClose"
+
+    def test_drawer_sizing_serialization(self):
+        """Test Drawer width, height, max_width, and max_height serialization."""
+        drawer = Drawer(width="400px", height="300px", max_width="500px", max_height="600px")
+        rendered = drawer.render()
+        assert rendered["props"]["width"] == "400px"
+        assert rendered["props"]["height"] == "300px"
+        assert rendered["props"]["max_width"] == "500px"
+        assert rendered["props"]["max_height"] == "600px"
+
+    def test_drawer_content_sizing_serialization(self):
+        """Test DrawerContent width, height, max_width, and max_height serialization."""
+        content = DrawerContent(
+            width="400px", height="300px", max_width="500px", max_height="600px"
+        )
+        rendered = content.render()
+        assert rendered["props"]["width"] == "400px"
+        assert rendered["props"]["height"] == "300px"
+        assert rendered["props"]["max_width"] == "500px"
+        assert rendered["props"]["max_height"] == "600px"
 
 
 class TestHoverCard:

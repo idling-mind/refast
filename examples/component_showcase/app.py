@@ -1646,6 +1646,7 @@ $$\\int_a^b f(x) \\,dx = F(b) - F(a)$$
                                         children=[
                                             Label("Vertical direction"),
                                             Tabs(
+                                                parent_style={"width": "300px"},
                                                 default_value="overview",
                                                 direction="vertical",
                                                 children=[

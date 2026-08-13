@@ -935,7 +935,8 @@ class Tabs(Component):
         gap: Gap in pixels between tab buttons.
         tab_list_class_name: Additional CSS class names for the tab buttons list container.
         tab_list_style: Inline styles for the tab buttons list container.
-        stretch: Whether triggers should stretch to fill the horizontal width (horizontal layout) or vertical list container width.
+        stretch: Whether triggers should stretch to fill the horizontal width (horizontal layout) or
+            vertical list container width.
         id: Optional HTML element id.
         class_name: Additional CSS class names.
     """

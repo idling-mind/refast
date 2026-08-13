@@ -40,14 +40,30 @@ export function Switch({
   onCheckedChange,
   'data-refast-id': dataRefastId,
 }: SwitchProps): React.ReactElement<any> {
+  const [localChecked, setLocalChecked] = React.useState(
+    checked !== undefined ? checked : (defaultChecked || false)
+  );
+
+  React.useEffect(() => {
+    if (checked !== undefined) {
+      setLocalChecked(checked);
+    }
+  }, [checked]);
+
+  const handleCheckedChange = (newChecked: boolean) => {
+    setLocalChecked(newChecked);
+    if (onCheckedChange) {
+      onCheckedChange(newChecked);
+    }
+  };
+
   return (
     <SwitchPrimitive.Root
       id={id}
-      checked={checked}
-      defaultChecked={defaultChecked}
+      checked={localChecked}
       disabled={disabled}
       name={name}
-      onCheckedChange={onCheckedChange}
+      onCheckedChange={handleCheckedChange}
       className={cn(
         'peer inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent',
         'transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',

@@ -1166,6 +1166,66 @@ export function ThemeSwitcher({
 }
 
 // ============================================================================
+// Iframe
+// ============================================================================
+
+export interface IframeProps extends BaseProps {
+  src?: string;
+  srcdoc?: string;
+  title?: string;
+  name?: string;
+  allow?: string;
+  sandbox?: string;
+  referrerPolicy?: React.HTMLAttributeReferrerPolicy;
+  loading?: 'lazy' | 'eager';
+  width?: string | number;
+  height?: string | number;
+  'data-refast-id'?: string;
+}
+
+export function Iframe({
+  id,
+  className,
+  src,
+  srcdoc,
+  title,
+  name,
+  allow,
+  sandbox,
+  referrerPolicy,
+  loading = 'lazy',
+  width,
+  height,
+  style,
+  'data-refast-id': dataRefastId,
+  ...props
+}: IframeProps) {
+  const iframeStyle = {
+    width: typeof width === 'number' ? `${width}px` : width,
+    height: typeof height === 'number' ? `${height}px` : height,
+    ...style,
+  };
+
+  return (
+    <iframe
+      id={id}
+      className={cn('border-0', className)}
+      src={src}
+      srcDoc={srcdoc}
+      title={title}
+      name={name}
+      allow={allow}
+      sandbox={sandbox}
+      referrerPolicy={referrerPolicy}
+      loading={loading}
+      style={iframeStyle}
+      data-refast-id={dataRefastId}
+      {...props}
+    />
+  );
+}
+
+// ============================================================================
 import { Toaster } from './toaster';
 export { Toaster, type ToasterProps } from './toaster';
 
@@ -1196,4 +1256,6 @@ export const UtilityComponents = {
   InputOTPSeparator,
   ThemeSwitcher,
   Toaster,
+  Iframe,
 };
+

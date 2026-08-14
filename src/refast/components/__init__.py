@@ -110,6 +110,7 @@ from refast.components.shadcn import (
     HoverCardTrigger,
     Icon,
     IconButton,
+    Iframe,
     Image,
     Input,
     InputOTP,
@@ -443,6 +444,7 @@ __all__ = [
     "ResizableHandle",
     "ThemeSwitcher",
     "Empty",
+    "Iframe",
     "Kbd",
     "LoadingOverlay",
     # Timer

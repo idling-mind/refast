@@ -1269,3 +1269,91 @@ class ThemeSwitcher(Component):
             },
             "children": [],
         }
+
+
+class Iframe(Component):
+    """
+    An Iframe component for embedding external web pages or HTML content.
+
+    Example:
+        ```python
+        Iframe(
+            src="https://example.com",
+            title="Embedded Website",
+            width="100%",
+            height="500px",
+        )
+        ```
+
+    Args:
+        src: The URL of the page to embed.
+        srcdoc: Inline HTML to embed (takes precedence over src).
+        title: Title of the iframe (important for accessibility).
+        name: Name of the iframe.
+        allow: Allowed feature policy behaviors (e.g. "geolocation; microphone").
+        sandbox: Sandbox restrictions (e.g. "allow-scripts allow-same-origin").
+        referrer_policy: Referrer policy for loading the iframe.
+        loading: Browser loading strategy: "lazy" or "eager". Defaults to "lazy".
+        width: Width of the iframe (number in pixels or CSS string).
+        height: Height of the iframe (number in pixels or CSS string).
+    """
+
+    component_type: str = "Iframe"
+
+    def __init__(
+        self,
+        src: str | None = None,
+        srcdoc: str | None = None,
+        title: str | None = None,
+        name: str | None = None,
+        allow: str | None = None,
+        sandbox: str | None = None,
+        referrer_policy: str | None = None,
+        loading: Literal["lazy", "eager"] = "lazy",
+        width: int | str | None = None,
+        height: int | str | None = None,
+        id: str | None = None,
+        class_name: str = "",
+        style: dict[str, Any] | None = None,
+        parent_style: dict[str, Any] | None = None,
+        extra_props: dict[str, Any] | None = None,
+    ):
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
+        self.src = src
+        self.srcdoc = srcdoc
+        self.title = title
+        self.name = name
+        self.allow = allow
+        self.sandbox = sandbox
+        self.referrer_policy = referrer_policy
+        self.loading = loading
+        self.width = width
+        self.height = height
+
+    def render(self) -> dict[str, Any]:
+        return {
+            "type": self.component_type,
+            "id": self.id,
+            "props": {
+                "src": self.src,
+                "srcdoc": self.srcdoc,
+                "title": self.title,
+                "name": self.name,
+                "allow": self.allow,
+                "sandbox": self.sandbox,
+                "referrer_policy": self.referrer_policy,
+                "loading": self.loading,
+                "width": self.width,
+                "height": self.height,
+                "class_name": self.class_name,
+                **self._serialize_extra_props(),
+            },
+            "children": [],
+        }
+

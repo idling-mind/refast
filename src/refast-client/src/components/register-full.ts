@@ -24,7 +24,7 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, DataTabl
 import {
   Toaster, Separator, AspectRatio, ScrollArea, Collapsible, CollapsibleTrigger, CollapsibleContent,
   Carousel, CarouselContent, CarouselItem, CarouselPrevious, CarouselNext,
-  ResizablePanelGroup, ResizablePanel, ResizableHandle, ThemeSwitcher
+  ResizablePanelGroup, ResizablePanel, ResizableHandle, ThemeSwitcher, Iframe
 } from './shadcn/utility';
 import { KeyboardShortcut } from './shadcn/keyboard';
 import { Timer } from './shadcn/timer';
@@ -123,6 +123,7 @@ componentRegistry.register('AccordionContent', AccordionContent);
 // Utility
 componentRegistry.register('Separator', Separator);
 componentRegistry.register('AspectRatio', AspectRatio);
+componentRegistry.register('Iframe', Iframe);
 componentRegistry.register('ScrollArea', ScrollArea);
 componentRegistry.register('Collapsible', Collapsible);
 componentRegistry.register('CollapsibleTrigger', CollapsibleTrigger);

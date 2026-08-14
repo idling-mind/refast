@@ -9,7 +9,7 @@ import { Slider } from '../shadcn/controls';
 import { Heading, Paragraph, Link } from '../shadcn/typography';
 import { Alert, Badge, Progress, Spinner } from '../shadcn/feedback';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, Avatar, Tabs, TabItem } from '../shadcn/data_display';
-import { Collapsible, CollapsibleTrigger, CollapsibleContent } from '../shadcn/utility';
+import { Collapsible, CollapsibleTrigger, CollapsibleContent, Iframe } from '../shadcn/utility';
 import { Dialog, DialogTrigger, DialogContent, DialogTitle, DialogDescription } from '../shadcn/overlay';
 import { Sheet, SheetTrigger, SheetContent } from '../shadcn/overlay';
 import { Drawer, DrawerTrigger, DrawerContent } from '../shadcn/overlay';
@@ -521,5 +521,48 @@ describe('Tabs Component', () => {
     expect(tab1Button).toHaveClass('justify-center');
   });
 });
+
+
+describe('Iframe Component', () => {
+  it('renders iframe with basic src', () => {
+    render(<Iframe src="https://example.com" title="Test Frame" />);
+    const iframe = screen.getByTitle('Test Frame');
+    expect(iframe).toBeInTheDocument();
+    expect(iframe).toHaveAttribute('src', 'https://example.com');
+  });
+
+  it('renders iframe with srcdoc', () => {
+    render(<Iframe srcdoc="<h1>Hello</h1>" title="Doc Frame" />);
+    const iframe = screen.getByTitle('Doc Frame');
+    expect(iframe).toBeInTheDocument();
+    expect(iframe).toHaveAttribute('srcdoc', '<h1>Hello</h1>');
+  });
+
+  it('applies iframe specific properties', () => {
+    render(
+      <Iframe
+        src="https://example.com"
+        title="Settings Frame"
+        name="test-name"
+        allow="geolocation"
+        sandbox="allow-scripts"
+        referrerPolicy="no-referrer"
+        loading="eager"
+        width={400}
+        height="500px"
+      />
+    );
+    const iframe = screen.getByTitle('Settings Frame');
+    expect(iframe).toBeInTheDocument();
+    expect(iframe).toHaveAttribute('name', 'test-name');
+    expect(iframe).toHaveAttribute('allow', 'geolocation');
+    expect(iframe).toHaveAttribute('sandbox', 'allow-scripts');
+    expect(iframe).toHaveAttribute('referrerPolicy', 'no-referrer');
+    expect(iframe).toHaveAttribute('loading', 'eager');
+    expect(iframe.style.width).toBe('400px');
+    expect(iframe.style.height).toBe('500px');
+  });
+});
+
 
 

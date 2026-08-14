@@ -5,6 +5,7 @@ from refast.components.shadcn.utility import (
     Carousel,
     CarouselItem,
     Collapsible,
+    Iframe,
     ResizableHandle,
     ResizablePanel,
     ResizablePanelGroup,
@@ -334,3 +335,41 @@ class TestThemeSwitcher:
         switcher = ThemeSwitcher(id="theme-toggle")
         rendered = switcher.render()
         assert rendered["id"] == "theme-toggle"
+
+
+class TestIframe:
+    """Tests for Iframe component."""
+
+    def test_iframe_renders(self):
+        """Test Iframe renders correctly with defaults."""
+        iframe = Iframe()
+        rendered = iframe.render()
+        assert rendered["type"] == "Iframe"
+        assert rendered["props"]["loading"] == "lazy"
+
+    def test_iframe_properties(self):
+        """Test Iframe properties are correctly serialized."""
+        iframe = Iframe(
+            src="https://example.com",
+            srcdoc="<h1>Hello</h1>",
+            title="My Frame",
+            name="frame-1",
+            allow="geolocation",
+            sandbox="allow-scripts",
+            referrer_policy="no-referrer",
+            loading="eager",
+            width="100%",
+            height=600,
+        )
+        rendered = iframe.render()
+        assert rendered["props"]["src"] == "https://example.com"
+        assert rendered["props"]["srcdoc"] == "<h1>Hello</h1>"
+        assert rendered["props"]["title"] == "My Frame"
+        assert rendered["props"]["name"] == "frame-1"
+        assert rendered["props"]["allow"] == "geolocation"
+        assert rendered["props"]["sandbox"] == "allow-scripts"
+        assert rendered["props"]["referrer_policy"] == "no-referrer"
+        assert rendered["props"]["loading"] == "eager"
+        assert rendered["props"]["width"] == "100%"
+        assert rendered["props"]["height"] == 600
+

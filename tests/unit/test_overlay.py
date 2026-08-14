@@ -20,7 +20,9 @@ from refast.components.shadcn.overlay import (
     DrawerTitle,
     DrawerTrigger,
     HoverCard,
+    HoverCardContent,
     Popover,
+    PopoverContent,
     Sheet,
     SheetContent,
 )
@@ -288,6 +290,32 @@ class TestHoverCard:
         rendered = card.render()
         assert rendered["props"]["open"] is True
 
+    def test_hover_card_alignment_default_none(self):
+        """Test HoverCard and HoverCardContent defaults are omitted from props."""
+        card = HoverCard()
+        rendered_card = card.render()
+        assert "align" not in rendered_card["props"]
+        assert "side" not in rendered_card["props"]
+
+        content = HoverCardContent()
+        rendered_content = content.render()
+        assert "align" not in rendered_content["props"]
+        assert "side" not in rendered_content["props"]
+        assert "side_offset" not in rendered_content["props"]
+
+    def test_hover_card_alignment_specified(self):
+        """Test HoverCard and HoverCardContent serialize align and side when specified."""
+        card = HoverCard(align="start", side="top")
+        rendered_card = card.render()
+        assert rendered_card["props"]["align"] == "start"
+        assert rendered_card["props"]["side"] == "top"
+
+        content = HoverCardContent(align="end", side="left", side_offset=10)
+        rendered_content = content.render()
+        assert rendered_content["props"]["align"] == "end"
+        assert rendered_content["props"]["side"] == "left"
+        assert rendered_content["props"]["side_offset"] == 10
+
 
 class TestPopover:
     """Tests for Popover component."""
@@ -316,3 +344,29 @@ class TestPopover:
         popover = Popover(on_open_change=cb)
         rendered = popover.render()
         assert rendered["props"]["on_open_change"] == {"callbackId": "cb-123"}
+
+    def test_popover_alignment_default_none(self):
+        """Test Popover and PopoverContent defaults are omitted from props."""
+        popover = Popover()
+        rendered_popover = popover.render()
+        assert "align" not in rendered_popover["props"]
+        assert "side" not in rendered_popover["props"]
+
+        content = PopoverContent()
+        rendered_content = content.render()
+        assert "align" not in rendered_content["props"]
+        assert "side" not in rendered_content["props"]
+        assert "side_offset" not in rendered_content["props"]
+
+    def test_popover_alignment_specified(self):
+        """Test Popover and PopoverContent serialize align and side when specified."""
+        popover = Popover(align="start", side="top")
+        rendered_popover = popover.render()
+        assert rendered_popover["props"]["align"] == "start"
+        assert rendered_popover["props"]["side"] == "top"
+
+        content = PopoverContent(align="end", side="left", side_offset=10)
+        rendered_content = content.render()
+        assert rendered_content["props"]["align"] == "end"
+        assert rendered_content["props"]["side"] == "left"
+        assert rendered_content["props"]["side_offset"] == 10

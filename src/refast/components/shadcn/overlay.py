@@ -863,8 +863,8 @@ class Popover(Component):
         default_open: bool = False,
         on_open_change: Any = None,
         trigger: Any = None,
-        side: Literal["top", "right", "bottom", "left"] = "bottom",
-        align: Literal["start", "center", "end"] = "center",
+        side: Literal["top", "right", "bottom", "left"] | None = None,
+        align: Literal["start", "center", "end"] | None = None,
         children: ChildrenType = None,
         id: str | None = None,
         class_name: str = "",
@@ -890,12 +890,14 @@ class Popover(Component):
     def render(self) -> dict[str, Any]:
         props = {
             "default_open": self.default_open,
-            "side": self.side,
-            "align": self.align,
             "class_name": self.class_name,
             **self._serialize_extra_props(),
         }
 
+        if self.side is not None:
+            props["side"] = self.side
+        if self.align is not None:
+            props["align"] = self.align
         if self.open is not None:
             props["open"] = self.open
         if self.on_open_change:
@@ -959,9 +961,9 @@ class PopoverContent(Component):
     def __init__(
         self,
         children: ChildrenType = None,
-        side: Literal["top", "right", "bottom", "left"] = "bottom",
-        side_offset: int = 4,
-        align: Literal["start", "center", "end"] = "center",
+        side: Literal["top", "right", "bottom", "left"] | None = None,
+        side_offset: int | None = None,
+        align: Literal["start", "center", "end"] | None = None,
         id: str | None = None,
         class_name: str = "",
         style: dict[str, Any] | None = None,
@@ -981,16 +983,21 @@ class PopoverContent(Component):
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
+        props = {
+            "class_name": self.class_name,
+            **self._serialize_extra_props(),
+        }
+        if self.side is not None:
+            props["side"] = self.side
+        if self.side_offset is not None:
+            props["side_offset"] = self.side_offset
+        if self.align is not None:
+            props["align"] = self.align
+
         return {
             "type": self.component_type,
             "id": self.id,
-            "props": {
-                "side": self.side,
-                "side_offset": self.side_offset,
-                "align": self.align,
-                "class_name": self.class_name,
-                **self._serialize_extra_props(),
-            },
+            "props": props,
             "children": self._render_children(),
         }
 
@@ -1022,8 +1029,8 @@ class HoverCard(Component):
         open_delay: int = 700,
         close_delay: int = 300,
         trigger: Any = None,
-        side: Literal["top", "right", "bottom", "left"] = "bottom",
-        align: Literal["start", "center", "end"] = "center",
+        side: Literal["top", "right", "bottom", "left"] | None = None,
+        align: Literal["start", "center", "end"] | None = None,
         children: ChildrenType = None,
         id: str | None = None,
         class_name: str = "",
@@ -1053,12 +1060,14 @@ class HoverCard(Component):
             "default_open": self.default_open,
             "open_delay": self.open_delay,
             "close_delay": self.close_delay,
-            "side": self.side,
-            "align": self.align,
             "class_name": self.class_name,
             **self._serialize_extra_props(),
         }
 
+        if self.side is not None:
+            props["side"] = self.side
+        if self.align is not None:
+            props["align"] = self.align
         if self.open is not None:
             props["open"] = self.open
         if self.on_open_change:
@@ -1122,9 +1131,9 @@ class HoverCardContent(Component):
     def __init__(
         self,
         children: ChildrenType = None,
-        side: Literal["top", "right", "bottom", "left"] = "bottom",
-        side_offset: int = 4,
-        align: Literal["start", "center", "end"] = "center",
+        side: Literal["top", "right", "bottom", "left"] | None = None,
+        side_offset: int | None = None,
+        align: Literal["start", "center", "end"] | None = None,
         id: str | None = None,
         class_name: str = "",
         style: dict[str, Any] | None = None,
@@ -1144,16 +1153,21 @@ class HoverCardContent(Component):
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
+        props = {
+            "class_name": self.class_name,
+            **self._serialize_extra_props(),
+        }
+        if self.side is not None:
+            props["side"] = self.side
+        if self.side_offset is not None:
+            props["side_offset"] = self.side_offset
+        if self.align is not None:
+            props["align"] = self.align
+
         return {
             "type": self.component_type,
             "id": self.id,
-            "props": {
-                "side": self.side,
-                "side_offset": self.side_offset,
-                "align": self.align,
-                "class_name": self.class_name,
-                **self._serialize_extra_props(),
-            },
+            "props": props,
             "children": self._render_children(),
         }
 

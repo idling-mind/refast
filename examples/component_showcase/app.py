@@ -793,6 +793,7 @@ def home(ctx: Context):
                                     ),
                                     # Popover
                                     Popover(
+                                        align="start",
                                         children=[
                                             PopoverTrigger(
                                                 as_child=True,

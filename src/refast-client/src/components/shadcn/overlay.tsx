@@ -22,6 +22,9 @@ interface OverlayContextType {
   height?: string;
   maxWidth?: string;
   maxHeight?: string;
+  side?: 'top' | 'right' | 'bottom' | 'left';
+  align?: 'start' | 'center' | 'end';
+  sideOffset?: number;
 }
 
 const OverlayContext = React.createContext<OverlayContextType>({ backdrop: true, isModal: true });
@@ -1094,39 +1097,47 @@ export function HoverCard({
   children,
   ...props
 }: HoverCardProps) {
-  // Compositional API (when trigger is missing)
-  if (!trigger && children && React.Children.count(children) > 0) {
+  const renderContent = () => {
+    // Compositional API (when trigger is missing)
+    if (!trigger && children && React.Children.count(children) > 0) {
+      return (
+        <HoverCardPrimitive.Root open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange} openDelay={openDelay} closeDelay={closeDelay}>
+          {children}
+        </HoverCardPrimitive.Root>
+      );
+    }
+
+    // High-level wrapper
     return (
       <HoverCardPrimitive.Root open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange} openDelay={openDelay} closeDelay={closeDelay}>
-        {children}
+        <HoverCardPrimitive.Trigger asChild>
+          {trigger}
+        </HoverCardPrimitive.Trigger>
+        <HoverCardPrimitive.Content
+          side={side}
+          align={align}
+          sideOffset={4}
+          className={cn(
+            'z-50 w-64 rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-none',
+            'data-[state=open]:animate-in data-[state=closed]:animate-out',
+            'data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
+            'data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95',
+            'data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2',
+            'data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
+            className
+          )}
+          {...props}
+        >
+          {children}
+        </HoverCardPrimitive.Content>
       </HoverCardPrimitive.Root>
     );
-  }
+  };
 
-  // High-level wrapper
   return (
-    <HoverCardPrimitive.Root open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange} openDelay={openDelay} closeDelay={closeDelay}>
-      <HoverCardPrimitive.Trigger asChild>
-        {trigger}
-      </HoverCardPrimitive.Trigger>
-      <HoverCardPrimitive.Content
-        side={side}
-        align={align}
-        sideOffset={4}
-        className={cn(
-          'z-50 w-64 rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-none',
-          'data-[state=open]:animate-in data-[state=closed]:animate-out',
-          'data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
-          'data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95',
-          'data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2',
-          'data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
-          className
-        )}
-        {...props}
-      >
-        {children}
-      </HoverCardPrimitive.Content>
-    </HoverCardPrimitive.Root>
+    <OverlayContext.Provider value={{ side, align }}>
+      {renderContent()}
+    </OverlayContext.Provider>
   );
 }
 
@@ -1144,52 +1155,72 @@ export interface PopoverProps extends BaseProps, ChildrenProp {
 }
 
 export function Popover({
-  open,
-  defaultOpen,
+  id,
+  open: openProp,
+  defaultOpen = false,
   onOpenChange,
   trigger,
   side = 'bottom',
   align = 'center',
   className,
+  style,
   children,
   ...props
 }: PopoverProps) {
-  // Compositional API usage (when trigger is not provided prop)
-  if (!trigger && children && React.Children.count(children) > 0) {
+  const { open, handleOpenChange, wrapperRef } = useBoundOverlay({
+    id,
+    openProp,
+    defaultOpen,
+    onOpenChange,
+  });
+
+  const renderContent = () => {
+    // Compositional API usage (when trigger is not provided prop)
+    if (!trigger && children && React.Children.count(children) > 0) {
+      return (
+        <PopoverPrimitive.Root open={open} defaultOpen={defaultOpen} onOpenChange={handleOpenChange}>
+          {children}
+        </PopoverPrimitive.Root>
+      );
+    }
+
+    // High-level wrapper
     return (
-      <PopoverPrimitive.Root open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange}>
-        {children}
+      <PopoverPrimitive.Root open={open} defaultOpen={defaultOpen} onOpenChange={handleOpenChange}>
+        <PopoverPrimitive.Trigger asChild>
+          {trigger}
+        </PopoverPrimitive.Trigger>
+        <PopoverPrimitive.Portal>
+          <PopoverPrimitive.Content
+            side={side}
+            align={align}
+            sideOffset={4}
+            className={cn(
+              'z-50 w-72 rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-none',
+              'data-[state=open]:animate-in data-[state=closed]:animate-out',
+              'data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
+              'data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95',
+              'data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2',
+              'data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
+              className
+            )}
+            style={style}
+            {...props}
+          >
+            {children}
+            <PopoverPrimitive.Arrow className="fill-popover" />
+          </PopoverPrimitive.Content>
+        </PopoverPrimitive.Portal>
       </PopoverPrimitive.Root>
     );
-  }
+  };
 
-  // High-level wrapper
   return (
-    <PopoverPrimitive.Root open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange}>
-      <PopoverPrimitive.Trigger asChild>
-        {trigger}
-      </PopoverPrimitive.Trigger>
-      <PopoverPrimitive.Portal>
-        <PopoverPrimitive.Content
-          side={side}
-          align={align}
-          sideOffset={4}
-          className={cn(
-            'z-50 w-72 rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-none',
-            'data-[state=open]:animate-in data-[state=closed]:animate-out',
-            'data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
-            'data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95',
-            'data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2',
-            'data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
-            className
-          )}
-          {...props}
-        >
-          {children}
-          <PopoverPrimitive.Arrow className="fill-popover" />
-        </PopoverPrimitive.Content>
-      </PopoverPrimitive.Portal>
-    </PopoverPrimitive.Root>
+    <div id={id} ref={wrapperRef} style={{ display: 'contents' }}>
+      <OverlayContext.Provider value={{ side, align }}>
+        {renderContent()}
+      </OverlayContext.Provider>
+    </div>
   );
 }
 
@@ -1218,7 +1249,7 @@ export function HoverCardTrigger({
   );
 }
 
-export interface HoverCardContentProps extends ChildrenProp {
+export interface HoverCardContentProps extends BaseProps, ChildrenProp {
   className?: string;
   side?: 'top' | 'right' | 'bottom' | 'left';
   align?: 'start' | 'center' | 'end';
@@ -1226,14 +1257,23 @@ export interface HoverCardContentProps extends ChildrenProp {
 }
 
 export function HoverCardContent({
+  id,
   className,
-  side = 'bottom',
-  align = 'center',
-  sideOffset = 4,
+  style,
+  side: sideProp,
+  align: alignProp,
+  sideOffset: sideOffsetProp,
   children,
+  ...props
 }: HoverCardContentProps) {
+  const context = React.useContext(OverlayContext);
+  const side = sideProp ?? context.side ?? 'bottom';
+  const align = alignProp ?? context.align ?? 'center';
+  const sideOffset = sideOffsetProp ?? context.sideOffset ?? 4;
+
   return (
     <HoverCardPrimitive.Content
+      id={id}
       side={side}
       align={align}
       sideOffset={sideOffset}
@@ -1246,6 +1286,8 @@ export function HoverCardContent({
         'data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
         className
       )}
+      style={style}
+      {...props}
     >
       {children}
     </HoverCardPrimitive.Content>
@@ -1277,7 +1319,7 @@ export function PopoverTrigger({
   );
 }
 
-export interface PopoverContentProps extends ChildrenProp {
+export interface PopoverContentProps extends BaseProps, ChildrenProp {
   className?: string;
   side?: 'top' | 'right' | 'bottom' | 'left';
   align?: 'start' | 'center' | 'end';
@@ -1285,15 +1327,24 @@ export interface PopoverContentProps extends ChildrenProp {
 }
 
 export function PopoverContent({
+  id,
   className,
-  side = 'bottom',
-  align = 'center',
-  sideOffset = 4,
+  style,
+  side: sideProp,
+  align: alignProp,
+  sideOffset: sideOffsetProp,
   children,
+  ...props
 }: PopoverContentProps) {
+  const context = React.useContext(OverlayContext);
+  const side = sideProp ?? context.side ?? 'bottom';
+  const align = alignProp ?? context.align ?? 'center';
+  const sideOffset = sideOffsetProp ?? context.sideOffset ?? 4;
+
   return (
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Content
+        id={id}
         side={side}
         align={align}
         sideOffset={sideOffset}
@@ -1306,6 +1357,8 @@ export function PopoverContent({
           'data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
           className
         )}
+        style={style}
+        {...props}
       >
         {children}
       </PopoverPrimitive.Content>

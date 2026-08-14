@@ -13,6 +13,7 @@ import { Collapsible, CollapsibleTrigger, CollapsibleContent, Iframe } from '../
 import { Dialog, DialogTrigger, DialogContent, DialogTitle, DialogDescription } from '../shadcn/overlay';
 import { Sheet, SheetTrigger, SheetContent } from '../shadcn/overlay';
 import { Drawer, DrawerTrigger, DrawerContent } from '../shadcn/overlay';
+import { Popover, PopoverTrigger, PopoverContent, HoverCard, HoverCardTrigger, HoverCardContent } from '../shadcn/overlay';
 
 describe('Base Components', () => {
   it('renders Container', () => {
@@ -561,6 +562,73 @@ describe('Iframe Component', () => {
     expect(iframe).toHaveAttribute('loading', 'eager');
     expect(iframe.style.width).toBe('400px');
     expect(iframe.style.height).toBe('500px');
+  });
+});
+
+describe('Popover Component', () => {
+  it('propagates align and side props from Popover wrapper to PopoverContent in compositional API', async () => {
+    render(
+      <Popover defaultOpen={true} align="start" side="top">
+        <PopoverTrigger><span>Open</span></PopoverTrigger>
+        <PopoverContent>
+          Popover Body Content
+        </PopoverContent>
+      </Popover>
+    );
+
+    const content = screen.getByText('Popover Body Content');
+    expect(content).toBeInTheDocument();
+    expect(content).toHaveAttribute('data-align', 'start');
+    expect(content).toHaveAttribute('data-side', 'top');
+  });
+
+  it('renders Popover and exposes bound callbacks', () => {
+    const { container } = render(
+      <Popover id="test-popover" defaultOpen={false}>
+        <PopoverTrigger><span>Open</span></PopoverTrigger>
+        <PopoverContent>
+          Popover Body Content
+        </PopoverContent>
+      </Popover>
+    );
+
+    const popoverEl = container.querySelector('#test-popover') as any;
+    expect(popoverEl).toBeInTheDocument();
+    
+    // Assert methods are bound
+    expect(typeof popoverEl.open).toBe('function');
+    expect(typeof popoverEl.close).toBe('function');
+    expect(typeof popoverEl.toggle).toBe('function');
+
+    // Test open
+    act(() => {
+      popoverEl.open();
+    });
+    expect(screen.getByText('Popover Body Content')).toBeInTheDocument();
+
+    // Test close
+    act(() => {
+      popoverEl.close();
+    });
+    expect(screen.queryByText('Popover Body Content')).not.toBeInTheDocument();
+  });
+});
+
+describe('HoverCard Component', () => {
+  it('propagates align and side props from HoverCard wrapper to HoverCardContent in compositional API', () => {
+    render(
+      <HoverCard open={true} align="end" side="left">
+        <HoverCardTrigger><span>Hover me</span></HoverCardTrigger>
+        <HoverCardContent>
+          HoverCard Body Content
+        </HoverCardContent>
+      </HoverCard>
+    );
+
+    const content = screen.getByText('HoverCard Body Content');
+    expect(content).toBeInTheDocument();
+    expect(content).toHaveAttribute('data-align', 'end');
+    expect(content).toHaveAttribute('data-side', 'left');
   });
 });
 

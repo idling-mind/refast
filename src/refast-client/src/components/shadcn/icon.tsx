@@ -257,6 +257,26 @@ import {
   Share,
   Share2,
   Keyboard,
+  // New additions
+  Brain,
+  Bot,
+  Sparkles,
+  Lightbulb,
+  Briefcase,
+  GraduationCap,
+  History,
+  Gauge,
+  Fingerprint,
+  Flame,
+  Coins,
+  Wallet,
+  Bug,
+  Scale,
+  Presentation,
+  ListTodo,
+  Code2,
+  Braces,
+  HeartHandshake,
 } from 'lucide-react';
 
 import type { LucideIcon } from 'lucide-react';
@@ -567,6 +587,30 @@ const iconMap: Record<string, LucideIcon> = {
   'share': Share,
   'share-2': Share2,
   'keyboard': Keyboard,
+  // AI & ML
+  'brain': Brain,
+  'bot': Bot,
+  'sparkles': Sparkles,
+  // Productivity & Business
+  'briefcase': Briefcase,
+  'graduation-cap': GraduationCap,
+  'list-todo': ListTodo,
+  'scale': Scale,
+  'presentation': Presentation,
+  // Fintech
+  'coins': Coins,
+  'wallet': Wallet,
+  // Developer & Code
+  'bug': Bug,
+  'code-2': Code2,
+  'braces': Braces,
+  // General UI / Utilities
+  'lightbulb': Lightbulb,
+  'history': History,
+  'fingerprint': Fingerprint,
+  'flame': Flame,
+  'gauge': Gauge,
+  'heart-handshake': HeartHandshake,
 };
 
 export interface IconProps {

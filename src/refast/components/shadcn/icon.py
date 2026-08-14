@@ -33,6 +33,7 @@ class Icon(Component):
     - Users: user, users, user-plus, user-minus, log-in, log-out
     - Status: check-circle, x-circle, alert-circle, info, alert-triangle, loader
     - Communication: mail, send, message-circle, bell, phone
+    - AI & ML: brain, bot, sparkles
     - And many more...
 
     For backward compatibility, if an icon name is not found in the Lucide icon set,
@@ -333,4 +334,28 @@ ICON_NAMES = Literal[
     "check-square",
     "layout-dashboard",
     "keyboard",
+    # AI & ML
+    "brain",
+    "bot",
+    "sparkles",
+    # Productivity & Business
+    "briefcase",
+    "graduation-cap",
+    "list-todo",
+    "scale",
+    "presentation",
+    # Fintech
+    "coins",
+    "wallet",
+    # Developer & Code
+    "bug",
+    "code-2",
+    "braces",
+    # General UI / Utilities
+    "lightbulb",
+    "history",
+    "fingerprint",
+    "flame",
+    "gauge",
+    "heart-handshake",
 ]

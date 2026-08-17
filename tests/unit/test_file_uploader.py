@@ -221,3 +221,16 @@ class TestFileUploaderCallbacks:
     def test_file_uploader_name(self):
         fu = FileUploader(name="attachments")
         assert fu.render()["props"]["name"] == "attachments"
+
+    def test_variant_icon(self):
+        fu = FileUploader(variant="icon")
+        assert fu.render()["props"]["variant"] == "icon"
+
+    def test_show_file_list(self):
+        fu = FileUploader(show_file_list=False)
+        assert fu.render()["props"]["show_file_list"] is False
+
+    def test_custom_icon(self):
+        fu = FileUploader(icon="paperclip")
+        assert fu.render()["props"]["icon"] == "paperclip"
+

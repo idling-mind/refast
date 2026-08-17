@@ -79,7 +79,7 @@ class FileUploader(Component):
         self,
         label: str = "Upload file",
         description: str | None = None,
-        variant: Literal["dropzone", "button"] = "dropzone",
+        variant: Literal["dropzone", "button", "icon"] = "dropzone",
         disabled: bool = False,
         required: bool = False,
         error: str | None = None,
@@ -88,6 +88,8 @@ class FileUploader(Component):
         max_size: int | None = None,
         max_files: int | None = None,
         drag_drop: bool = True,
+        show_file_list: bool = True,
+        icon: str = "upload",
         upload_url: str = "/api/upload",
         on_select: Any = None,
         on_upload_start: Any = None,
@@ -119,6 +121,8 @@ class FileUploader(Component):
         self.max_size = max_size
         self.max_files = max_files
         self.drag_drop = drag_drop
+        self.show_file_list = show_file_list
+        self.icon = icon
         self.upload_url = upload_url
         self.on_select = on_select
         self.on_upload_start = on_upload_start
@@ -132,6 +136,8 @@ class FileUploader(Component):
             "label": self.label,
             "description": self.description,
             "variant": self.variant,
+            "show_file_list": self.show_file_list,
+            "icon": self.icon,
             "disabled": self.disabled,
             "required": self.required,
             "error": self.error,

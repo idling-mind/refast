@@ -32,7 +32,9 @@ interface FileEntry {
 interface FileUploaderProps {
   label?: string;
   description?: string;
-  variant?: 'dropzone' | 'button';
+  variant?: 'dropzone' | 'button' | 'icon';
+  showFileList?: boolean;
+  icon?: string;
   disabled?: boolean;
   required?: boolean;
   error?: string;
@@ -180,6 +182,8 @@ export const FileUploader: React.FC<FileUploaderProps> = ({
   label = 'Upload file',
   description,
   variant = 'dropzone',
+  showFileList = true,
+  icon = 'upload',
   disabled = false,
   required = false,
   error: serverError,
@@ -536,6 +540,27 @@ export const FileUploader: React.FC<FileUploaderProps> = ({
             </p>
           )}
         </div>
+      ) : variant === 'icon' ? (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={openFilePicker}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+          aria-label={label}
+          className={cn(
+            'inline-flex items-center justify-center rounded-md border border-input bg-background h-9 w-9 text-muted-foreground transition-colors',
+            'hover:bg-accent hover:text-accent-foreground',
+            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
+            'disabled:pointer-events-none disabled:opacity-50',
+            isDragOver && 'border-primary bg-primary/5',
+            displayError && 'border-destructive',
+            className
+          )}
+        >
+          <Icon name={icon} size={16} />
+        </button>
       ) : (
         <button
           type="button"
@@ -551,6 +576,7 @@ export const FileUploader: React.FC<FileUploaderProps> = ({
             'disabled:pointer-events-none disabled:opacity-50',
             isDragOver && 'border-primary bg-primary/5',
             displayError && 'border-destructive',
+            className
           )}
         >
           <Icon name="upload" size={16} />
@@ -562,7 +588,7 @@ export const FileUploader: React.FC<FileUploaderProps> = ({
       )}
 
       {/* File list */}
-      {entries.length > 0 && (
+      {showFileList && entries.length > 0 && (
         <div className="flex flex-col gap-1.5">
           {entries.map((entry) => (
             <FileRow

@@ -272,3 +272,42 @@ describe('FileUploader – required', () => {
     expect(input).toHaveAttribute('required');
   });
 });
+
+describe('FileUploader – variant="icon"', () => {
+  it('renders a button with only the icon when variant="icon"', () => {
+    const { container } = render(<FileUploader variant="icon" icon="upload" label="Attach File" />);
+    const button = screen.getByRole('button');
+    expect(button).toBeInTheDocument();
+    expect(button).toHaveAttribute('aria-label', 'Attach File');
+    
+    const svg = container.querySelector('svg');
+    expect(svg).toBeInTheDocument();
+  });
+});
+
+describe('FileUploader – showFileList', () => {
+  it('does not render files list when showFileList=false', async () => {
+    const mockXhr = vi.fn().mockImplementation(() => ({
+      open: vi.fn(),
+      send: vi.fn(),
+      setRequestHeader: vi.fn(),
+      upload: { onprogress: null },
+      onload: null,
+      onerror: null,
+      status: 200,
+      responseText: JSON.stringify({ files: [{ id: 'abc', name: 'hidden.txt', size: 5, content_type: 'text/plain' }] }),
+    }));
+    // @ts-expect-error: jsdom override
+    global.XMLHttpRequest = mockXhr;
+
+    const { container } = render(<FileUploader showFileList={false} />);
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = makeFile('hidden.txt', 100);
+
+    triggerFileSelect(input, [file]);
+
+    await waitFor(() => {
+      expect(screen.queryByText('hidden.txt')).toBeNull();
+    });
+  });
+});

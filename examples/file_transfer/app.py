@@ -150,6 +150,18 @@ async def show_swatch(ctx: Context, color: str, label: str):
     await ctx.refresh()
 
 
+# ─── Section 5: Compact Icon Uploader ────────────────────────────────────────
+
+
+async def on_compact_upload_complete(ctx: Context):
+    """Record uploads from the compact uploader."""
+    files = ctx.event_data.get("files", [])
+    existing: list[dict[str, Any]] = ctx.state.get("compact_files", [])
+    existing.extend(files)
+    ctx.state.set("compact_files", existing)
+    await ctx.refresh()
+
+
 # ─── Page renderer ───────────────────────────────────────────────────────────
 
 
@@ -162,6 +174,7 @@ def main_page(ctx: Context):
     completed_files: list[dict] = ctx.state.get("completed_files", [])
     swatch_url: str | None = ctx.state.get("swatch_url")
     swatch_label: str | None = ctx.state.get("swatch_label")
+    compact_files: list[dict] = ctx.state.get("compact_files", [])
 
     return Container(
         class_name="max-w-4xl mx-auto p-8 space-y-8",
@@ -293,6 +306,42 @@ def main_page(ctx: Context):
                                 ],
                             )
                         ] if swatch_url else []),
+                    ],
+                ),
+            ]),
+
+            # ── Section 5: Compact Icon Uploader ──────────────────────────
+            Card(children=[
+                CardHeader(children=[
+                    CardTitle("5. Compact Icon Uploader"),
+                    CardDescription("Uses variant='icon' and show_file_list=False to show only a single upload icon."),
+                ]),
+                CardContent(
+                    class_name="space-y-4",
+                    children=[
+                        Row(
+                            class_name="items-center gap-4",
+                            children=[
+                                Text("Upload document:", class_name="text-sm font-medium"),
+                                FileUploader(
+                                    label="Upload Doc",
+                                    variant="icon",
+                                    icon="upload",
+                                    show_file_list=False,
+                                    multiple=True,
+                                    on_upload_complete=ctx.callback(on_compact_upload_complete),
+                                ),
+                            ],
+                        ),
+                        *([
+                            Column(
+                                class_name="gap-1",
+                                children=[
+                                    Text("Uploaded files:", class_name="text-sm font-medium"),
+                                    *[Badge(f["name"], variant="secondary") for f in compact_files],
+                                ],
+                            )
+                        ] if compact_files else []),
                     ],
                 ),
             ]),

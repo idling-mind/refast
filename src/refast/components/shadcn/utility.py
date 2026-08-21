@@ -1224,8 +1224,8 @@ class ThemeSwitcher(Component):
         mode: Display mode - "toggle" for simple switch, "dropdown" for menu.
             Defaults to "toggle".
         on_change: Callback fired when theme changes. Receives the new theme value.
-        variant: Visual style variant. One of "default", "secondary", "destructive", "outline", or "ghost".
-            Defaults to "ghost".
+        variant: Visual style variant. One of "default", "secondary", "destructive", "outline",
+            or "ghost". Defaults to "ghost".
         size: Button size. One of "xs", "sm", "md", "lg", or "xl".
             Defaults to "md".
     """

@@ -2,7 +2,7 @@
 
 from typing import Any, Literal
 
-from refast.components.base import ChildrenType, Component
+from refast.components.base import ChildrenType, Component, ComponentSize
 
 
 class Separator(Component):
@@ -1224,6 +1224,10 @@ class ThemeSwitcher(Component):
         mode: Display mode - "toggle" for simple switch, "dropdown" for menu.
             Defaults to "toggle".
         on_change: Callback fired when theme changes. Receives the new theme value.
+        variant: Visual style variant. One of "default", "secondary", "destructive", "outline", or "ghost".
+            Defaults to "ghost".
+        size: Button size. One of "xs", "sm", "md", "lg", or "xl".
+            Defaults to "md".
     """
 
     component_type: str = "ThemeSwitcher"
@@ -1235,6 +1239,8 @@ class ThemeSwitcher(Component):
         show_system_option: bool = True,
         mode: Literal["toggle", "dropdown"] = "toggle",
         on_change: Any = None,
+        variant: Literal["default", "secondary", "destructive", "outline", "ghost"] = "ghost",
+        size: ComponentSize = "md",
         id: str | None = None,
         class_name: str = "",
         style: dict[str, Any] | None = None,
@@ -1253,6 +1259,8 @@ class ThemeSwitcher(Component):
         self.show_system_option = show_system_option
         self.mode = mode
         self.on_change = on_change
+        self.variant = variant
+        self.size = size
 
     def render(self) -> dict[str, Any]:
         return {
@@ -1264,6 +1272,8 @@ class ThemeSwitcher(Component):
                 "show_system_option": self.show_system_option,
                 "mode": self.mode,
                 "on_change": self.on_change.serialize() if self.on_change else None,
+                "variant": self.variant,
+                "size": self.size,
                 "class_name": self.class_name,
                 **self._serialize_extra_props(),
             },

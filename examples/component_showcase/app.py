@@ -1059,6 +1059,64 @@ def home(ctx: Context):
                                             "on_click": ctx.callback(generic_callback, msg="Clicked aspect ratio")
                                         }
                                     ),
+                                    Separator(),
+                                    # Theme Switcher Examples
+                                    Column(
+                                        gap=4,
+                                        children=[
+                                            Label("Theme Switcher Variants and Sizes"),
+                                            Text(
+                                                "ThemeSwitcher supports all standard variant and size options from IconButton",
+                                                class_name="text-xs text-muted-foreground font-medium",
+                                            ),
+                                            Row(
+                                                gap=4,
+                                                align="center",
+                                                children=[
+                                                    Text("Toggle (Ghost):", class_name="text-xs font-semibold w-28"),
+                                                    ThemeSwitcher(variant="ghost", size="xs"),
+                                                    ThemeSwitcher(variant="ghost", size="sm"),
+                                                    ThemeSwitcher(variant="ghost", size="md"),
+                                                    ThemeSwitcher(variant="ghost", size="lg"),
+                                                    ThemeSwitcher(variant="ghost", size="xl"),
+                                                ],
+                                            ),
+                                            Row(
+                                                gap=4,
+                                                align="center",
+                                                children=[
+                                                    Text("Toggle (Outline):", class_name="text-xs font-semibold w-28"),
+                                                    ThemeSwitcher(variant="outline", size="xs"),
+                                                    ThemeSwitcher(variant="outline", size="sm"),
+                                                    ThemeSwitcher(variant="outline", size="md"),
+                                                    ThemeSwitcher(variant="outline", size="lg"),
+                                                    ThemeSwitcher(variant="outline", size="xl"),
+                                                ],
+                                            ),
+                                            Row(
+                                                gap=4,
+                                                align="center",
+                                                children=[
+                                                    Text("Toggle (Default):", class_name="text-xs font-semibold w-28"),
+                                                    ThemeSwitcher(variant="default", size="xs"),
+                                                    ThemeSwitcher(variant="default", size="sm"),
+                                                    ThemeSwitcher(variant="default", size="md"),
+                                                    ThemeSwitcher(variant="default", size="lg"),
+                                                    ThemeSwitcher(variant="default", size="xl"),
+                                                ],
+                                            ),
+                                            Row(
+                                                gap=4,
+                                                align="center",
+                                                children=[
+                                                    Text("Dropdown:", class_name="text-xs font-semibold w-28"),
+                                                    ThemeSwitcher(mode="dropdown", variant="outline", size="sm"),
+                                                    ThemeSwitcher(mode="dropdown", variant="secondary", size="md"),
+                                                    ThemeSwitcher(mode="dropdown", variant="default", size="lg"),
+                                                ],
+                                            ),
+                                        ],
+                                    ),
                                 ],
                             ),
                             Column(

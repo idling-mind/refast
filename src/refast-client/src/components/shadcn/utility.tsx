@@ -12,7 +12,7 @@ import * as ResizablePrimitive from "react-resizable-panels";
 import type { ImperativePanelHandle } from "react-resizable-panels";
 import { GripVertical } from "lucide-react";
 import useEmblaCarousel from 'embla-carousel-react';
-import { cn } from '../../utils';
+import { cn, type ComponentSize, getIconSize } from '../../utils';
 import type { BaseProps, ChildrenProp } from './types';
 
 // ============================================================================
@@ -832,6 +832,8 @@ export interface ThemeSwitcherProps extends Omit<BaseProps, 'onChange'> {
   showSystemOption?: boolean;
   mode?: 'toggle' | 'dropdown';
   onChange?: (theme: Theme) => void;
+  variant?: 'default' | 'secondary' | 'destructive' | 'outline' | 'ghost';
+  size?: ComponentSize;
 }
 
 function resolveDropdownSide(
@@ -853,13 +855,18 @@ function resolveDropdownSide(
   return 'bottom';
 }
 
+interface ThemeIconProps {
+  className?: string;
+  size?: number;
+}
+
 // Sun icon component
-function SunIcon({ className }: { className?: string }) {
+function SunIcon({ className, size = 16 }: ThemeIconProps) {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
-      width="24"
-      height="24"
+      width={size}
+      height={size}
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -882,12 +889,12 @@ function SunIcon({ className }: { className?: string }) {
 }
 
 // Moon icon component
-function MoonIcon({ className }: { className?: string }) {
+function MoonIcon({ className, size = 16 }: ThemeIconProps) {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
-      width="24"
-      height="24"
+      width={size}
+      height={size}
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -902,12 +909,12 @@ function MoonIcon({ className }: { className?: string }) {
 }
 
 // Monitor icon component for system theme
-function MonitorIcon({ className }: { className?: string }) {
+function MonitorIcon({ className, size = 16 }: ThemeIconProps) {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
-      width="24"
-      height="24"
+      width={size}
+      height={size}
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -950,6 +957,8 @@ export function ThemeSwitcher({
   showSystemOption = true,
   mode = 'toggle',
   onChange,
+  variant = 'ghost',
+  size = 'md',
   className,
   ...props
 }: ThemeSwitcherProps) {
@@ -1021,22 +1030,40 @@ export function ThemeSwitcher({
   // Get current effective theme for display
   const effectiveTheme = theme === 'system' ? getSystemTheme() : theme;
 
+  const variantClasses: Record<string, string> = {
+    default: 'bg-primary text-primary-foreground hover:bg-primary/90',
+    secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/80',
+    destructive: 'bg-destructive text-destructive-foreground hover:bg-destructive/90',
+    outline: 'border border-input bg-background hover:bg-accent hover:text-accent-foreground',
+    ghost: 'hover:bg-accent hover:text-accent-foreground',
+  };
+
+  const buttonSizeClasses: Record<string, string> = {
+    xs: 'h-7 w-7',
+    sm: 'h-9 w-9',
+    md: 'h-10 w-10',
+    lg: 'h-11 w-11',
+    xl: 'h-12 w-12',
+  };
+
+  const iconSize = getIconSize(size, 16);
+
   // Prevent hydration mismatch
   if (!mounted) {
     return (
       <button
         className={cn(
-          'inline-flex h-10 w-10 items-center justify-center rounded-md bg-background',
-          'text-sm font-medium ring-offset-background transition-colors',
-          'hover:bg-accent hover:text-accent-foreground',
+          'inline-flex items-center justify-center rounded-md font-medium transition-colors',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
           'disabled:pointer-events-none disabled:opacity-50',
+          variantClasses[variant],
+          buttonSizeClasses[size],
           className
         )}
         disabled
         {...props}
       >
-        <span className="h-5 w-5" />
+        <span style={{ width: iconSize, height: iconSize }} className="shrink-0" />
       </button>
     );
   }
@@ -1047,20 +1074,20 @@ export function ThemeSwitcher({
         type="button"
         onClick={toggleTheme}
         className={cn(
-          'inline-flex h-10 w-10 items-center justify-center rounded-md bg-background',
-          'text-sm font-medium ring-offset-background transition-colors',
-          'hover:bg-accent hover:text-accent-foreground',
+          'inline-flex items-center justify-center rounded-md font-medium transition-colors',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
           'disabled:pointer-events-none disabled:opacity-50',
+          variantClasses[variant],
+          buttonSizeClasses[size],
           className
         )}
         aria-label={`Switch to ${effectiveTheme === 'light' ? 'dark' : 'light'} theme`}
         {...props}
       >
         {effectiveTheme === 'light' ? (
-          <SunIcon className="h-5 w-5" />
+          <SunIcon size={iconSize} className="shrink-0" />
         ) : (
-          <MoonIcon className="h-5 w-5" />
+          <MoonIcon size={iconSize} className="shrink-0" />
         )}
       </button>
     );
@@ -1073,19 +1100,20 @@ export function ThemeSwitcher({
         type="button"
         onClick={() => setIsOpen(!isOpen)}
         className={cn(
-          'inline-flex h-10 w-10 items-center justify-center rounded-md bg-background',
-          'text-sm font-medium ring-offset-background transition-colors',
-          'hover:bg-accent hover:text-accent-foreground',
-          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2'
+          'inline-flex items-center justify-center rounded-md font-medium transition-colors',
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
+          'disabled:pointer-events-none disabled:opacity-50',
+          variantClasses[variant],
+          buttonSizeClasses[size]
         )}
         aria-label="Select theme"
         aria-expanded={isOpen}
         aria-haspopup="menu"
       >
         {effectiveTheme === 'light' ? (
-          <SunIcon className="h-5 w-5" />
+          <SunIcon size={iconSize} className="shrink-0" />
         ) : (
-          <MoonIcon className="h-5 w-5" />
+          <MoonIcon size={iconSize} className="shrink-0" />
         )}
       </button>
       
@@ -1119,7 +1147,7 @@ export function ThemeSwitcher({
               )}
               role="menuitem"
             >
-              <SunIcon className="h-4 w-4" />
+              <SunIcon size={16} className="shrink-0" />
               Light
             </button>
             
@@ -1136,7 +1164,7 @@ export function ThemeSwitcher({
               )}
               role="menuitem"
             >
-              <MoonIcon className="h-4 w-4" />
+              <MoonIcon size={16} className="shrink-0" />
               Dark
             </button>
             
@@ -1154,7 +1182,7 @@ export function ThemeSwitcher({
                 )}
                 role="menuitem"
               >
-                <MonitorIcon className="h-4 w-4" />
+                <MonitorIcon size={16} className="shrink-0" />
                 System
               </button>
             )}

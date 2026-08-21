@@ -336,6 +336,18 @@ class TestThemeSwitcher:
         rendered = switcher.render()
         assert rendered["id"] == "theme-toggle"
 
+    def test_theme_switcher_variant(self):
+        """Test ThemeSwitcher with custom variant."""
+        switcher = ThemeSwitcher(variant="outline")
+        rendered = switcher.render()
+        assert rendered["props"]["variant"] == "outline"
+
+    def test_theme_switcher_size(self):
+        """Test ThemeSwitcher with custom size."""
+        switcher = ThemeSwitcher(size="lg")
+        rendered = switcher.render()
+        assert rendered["props"]["size"] == "lg"
+
 
 class TestIframe:
     """Tests for Iframe component."""

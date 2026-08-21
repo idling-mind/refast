@@ -69,6 +69,8 @@ class Callback(_WithTiming):
     props: list[str] | None = None
     debounce: int = 0
     throttle: int = 0
+    stop_propagation: bool = False
+    prevent_default: bool = False
 
     def serialize(self) -> dict[str, Any]:
         """Serialize for sending to frontend."""
@@ -78,6 +80,10 @@ class Callback(_WithTiming):
         }
         if self.props is not None:
             result["props"] = self.props
+        if self.stop_propagation:
+            result["stopPropagation"] = True
+        if self.prevent_default:
+            result["preventDefault"] = True
         result.update(self._serialize_timing())
         return result
 
@@ -124,6 +130,8 @@ class JsCallback(_WithTiming):
     bound_args: dict[str, Any] = field(default_factory=dict)
     debounce: int = 0
     throttle: int = 0
+    stop_propagation: bool = False
+    prevent_default: bool = False
 
     @staticmethod
     def _serialize_bound_args(bound_args: dict[str, Any]) -> dict[str, Any]:
@@ -142,6 +150,10 @@ class JsCallback(_WithTiming):
             "jsFunction": self.code,
             "boundArgs": self._serialize_bound_args(self.bound_args),
         }
+        if self.stop_propagation:
+            result["stopPropagation"] = True
+        if self.prevent_default:
+            result["preventDefault"] = True
         result.update(self._serialize_timing())
         return result
 
@@ -204,6 +216,8 @@ class BoundJsCallback(_WithTiming):
     kwargs: dict[str, Any] = field(default_factory=dict)
     debounce: int = 0
     throttle: int = 0
+    stop_propagation: bool = False
+    prevent_default: bool = False
 
     def serialize(self) -> dict[str, Any]:
         """Serialize for sending to frontend."""
@@ -215,6 +229,10 @@ class BoundJsCallback(_WithTiming):
                 "kwargs": self.kwargs,
             }
         }
+        if self.stop_propagation:
+            result["stopPropagation"] = True
+        if self.prevent_default:
+            result["preventDefault"] = True
         result.update(self._serialize_timing())
         return result
 
@@ -257,10 +275,16 @@ class SaveProp(_WithTiming):
     name: str | dict[str, str]
     debounce: int = 0
     throttle: int = 0
+    stop_propagation: bool = False
+    prevent_default: bool = False
 
     def serialize(self) -> dict[str, Any]:
         """Serialize for sending to frontend."""
         result: dict[str, Any] = {"saveProp": self.name}
+        if self.stop_propagation:
+            result["stopPropagation"] = True
+        if self.prevent_default:
+            result["preventDefault"] = True
         result.update(self._serialize_timing())
         return result
 
@@ -315,6 +339,8 @@ class ChainedAction:
 
     actions: list[Any]  # list of Callback | JsCallback | BoundJsCallback | SaveProp | ChainedAction
     mode: str = "serial"  # "serial" or "parallel"
+    stop_propagation: bool = False
+    prevent_default: bool = False
 
     def __post_init__(self) -> None:
         """Validate actions and mode."""
@@ -331,10 +357,15 @@ class ChainedAction:
 
     def serialize(self) -> dict[str, Any]:
         """Serialize for sending to frontend."""
-        return {
+        result = {
             "chain": [action.serialize() for action in self.actions],
             "mode": self.mode,
         }
+        if self.stop_propagation:
+            result["stopPropagation"] = True
+        if self.prevent_default:
+            result["preventDefault"] = True
+        return result
 
 
 # Union type for all action types that can be used in event handlers

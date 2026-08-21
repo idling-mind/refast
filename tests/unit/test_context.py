@@ -1223,3 +1223,96 @@ class TestUrlParams:
         ctx._current_path = "/dashboard"
         ctx._query_string = ""
         assert ctx.url == "/dashboard"
+
+
+class TestContextEventModifiers:
+    """Tests for stop_propagation and prevent_default modifiers on actions."""
+
+    def test_callback_event_modifiers(self):
+        ctx = Context()
+        def handler():
+            pass
+
+        # Default is False
+        cb1 = ctx.callback(handler)
+        assert cb1.stop_propagation is False
+        assert cb1.prevent_default is False
+        assert "stopPropagation" not in cb1.serialize()
+        assert "preventDefault" not in cb1.serialize()
+
+        # Set to True
+        cb2 = ctx.callback(handler, stop_propagation=True, prevent_default=True)
+        assert cb2.stop_propagation is True
+        assert cb2.prevent_default is True
+        serialized = cb2.serialize()
+        assert serialized["stopPropagation"] is True
+        assert serialized["preventDefault"] is True
+
+    def test_js_event_modifiers(self):
+        ctx = Context()
+        # Default is False
+        cb1 = ctx.js("alert('hi')")
+        assert cb1.stop_propagation is False
+        assert cb1.prevent_default is False
+        assert "stopPropagation" not in cb1.serialize()
+        assert "preventDefault" not in cb1.serialize()
+
+        # Set to True
+        cb2 = ctx.js("alert('hi')", stop_propagation=True, prevent_default=True)
+        assert cb2.stop_propagation is True
+        assert cb2.prevent_default is True
+        serialized = cb2.serialize()
+        assert serialized["stopPropagation"] is True
+        assert serialized["preventDefault"] is True
+
+    def test_bound_js_event_modifiers(self):
+        ctx = Context()
+        # Default is False
+        cb1 = ctx.bound_js("canvas", "clear")
+        assert cb1.stop_propagation is False
+        assert cb1.prevent_default is False
+        assert "stopPropagation" not in cb1.serialize()
+        assert "preventDefault" not in cb1.serialize()
+
+        # Set to True
+        cb2 = ctx.bound_js("canvas", "clear", stop_propagation=True, prevent_default=True)
+        assert cb2.stop_propagation is True
+        assert cb2.prevent_default is True
+        serialized = cb2.serialize()
+        assert serialized["stopPropagation"] is True
+        assert serialized["preventDefault"] is True
+
+    def test_save_prop_event_modifiers(self):
+        ctx = Context()
+        # Default is False
+        cb1 = ctx.save_prop("email")
+        assert cb1.stop_propagation is False
+        assert cb1.prevent_default is False
+        assert "stopPropagation" not in cb1.serialize()
+        assert "preventDefault" not in cb1.serialize()
+
+        # Set to True
+        cb2 = ctx.save_prop("email", stop_propagation=True, prevent_default=True)
+        assert cb2.stop_propagation is True
+        assert cb2.prevent_default is True
+        serialized = cb2.serialize()
+        assert serialized["stopPropagation"] is True
+        assert serialized["preventDefault"] is True
+
+    def test_chain_event_modifiers(self):
+        ctx = Context()
+        # Default is False
+        cb1 = ctx.chain([ctx.save_prop("email")])
+        assert cb1.stop_propagation is False
+        assert cb1.prevent_default is False
+        assert "stopPropagation" not in cb1.serialize()
+        assert "preventDefault" not in cb1.serialize()
+
+        # Set to True
+        cb2 = ctx.chain([ctx.save_prop("email")], stop_propagation=True, prevent_default=True)
+        assert cb2.stop_propagation is True
+        assert cb2.prevent_default is True
+        serialized = cb2.serialize()
+        assert serialized["stopPropagation"] is True
+        assert serialized["preventDefault"] is True
+

@@ -4,6 +4,7 @@ import pytest
 
 from refast.components.base import Container, Fragment, Text
 from refast.components.shadcn.timer import Timer
+from refast.context import Context
 
 
 class TestComponent:
@@ -102,6 +103,17 @@ class TestContainer:
         rendered = container.render()
         assert rendered["props"]["style"] == {"marginTop": "10px"}
 
+    def test_container_with_on_click(self):
+        """Test Container with on_click callback."""
+        ctx = Context()
+        def click_handler():
+            pass
+        cb = ctx.callback(click_handler)
+        container = Container(on_click=cb)
+        rendered = container.render()
+        assert "on_click" in rendered["props"]
+        assert rendered["props"]["on_click"]["callbackId"] == cb.id
+
 
 class TestText:
     """Tests for Text component."""
@@ -124,6 +136,17 @@ class TestText:
         text = Text("Hello", style={"color": "blue"})
         rendered = text.render()
         assert rendered["props"]["style"] == {"color": "blue"}
+
+    def test_text_with_on_click(self):
+        """Test Text with on_click callback."""
+        ctx = Context()
+        def click_handler():
+            pass
+        cb = ctx.callback(click_handler)
+        text = Text("Hello", on_click=cb)
+        rendered = text.render()
+        assert "on_click" in rendered["props"]
+        assert rendered["props"]["on_click"]["callbackId"] == cb.id
 
 
 class TestFragment:

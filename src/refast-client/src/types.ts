@@ -30,6 +30,8 @@ export interface CallbackRef {
   boundArgs: Record<string, unknown>;
   debounce?: number;
   throttle?: number;
+  stopPropagation?: boolean;
+  preventDefault?: boolean;
   /**
    * List of prop store keys to include with this callback.
    * Only these values are sent (not the entire store).
@@ -45,6 +47,8 @@ export interface JsCallbackRef {
   boundArgs: Record<string, unknown>;
   debounce?: number;
   throttle?: number;
+  stopPropagation?: boolean;
+  preventDefault?: boolean;
 }
 
 /**
@@ -64,6 +68,8 @@ export interface BoundMethodCallbackRef {
   boundMethod: BoundMethodRef;
   debounce?: number;
   throttle?: number;
+  stopPropagation?: boolean;
+  preventDefault?: boolean;
 }
 
 /**
@@ -73,6 +79,8 @@ export interface SavePropRef {
   saveProp: string | Record<string, string>;
   debounce?: number;
   throttle?: number;
+  stopPropagation?: boolean;
+  preventDefault?: boolean;
 }
 
 /**
@@ -81,6 +89,8 @@ export interface SavePropRef {
 export interface ChainedActionRef {
   chain: AnyActionRef[];
   mode: 'serial' | 'parallel';
+  stopPropagation?: boolean;
+  preventDefault?: boolean;
 }
 
 /**

@@ -332,6 +332,30 @@ function ComponentObjectRenderer({ tree, onUpdate, ref, ...rest }: ComponentRend
 ComponentObjectRenderer.displayName = 'ComponentObjectRenderer';
 
 /**
+ * Helper to recursively check if stopPropagation is enabled on any action in the hierarchy.
+ */
+function shouldStopPropagation(ref: AnyActionRef): boolean {
+  if (!ref) return false;
+  if ('stopPropagation' in ref && ref.stopPropagation) return true;
+  if ('chain' in ref && Array.isArray(ref.chain)) {
+    return ref.chain.some(shouldStopPropagation);
+  }
+  return false;
+}
+
+/**
+ * Helper to recursively check if preventDefault is enabled on any action in the hierarchy.
+ */
+function shouldPreventDefault(ref: AnyActionRef): boolean {
+  if (!ref) return false;
+  if ('preventDefault' in ref && ref.preventDefault) return true;
+  if ('chain' in ref && Array.isArray(ref.chain)) {
+    return ref.chain.some(shouldPreventDefault);
+  }
+  return false;
+}
+
+/**
  * Create the top-level React event handler for any action ref.
  * Called via `resolveAction` in transformProps for every action ref value.
  */
@@ -342,6 +366,20 @@ function createActionHandler(
   const executor = createSingleActionExecutor(ref, eventManager);
 
   return (...args: unknown[]) => {
+    const event = args[0];
+    if (event && typeof event === 'object') {
+      if (shouldStopPropagation(ref)) {
+        if ('stopPropagation' in event && typeof (event as any).stopPropagation === 'function') {
+          (event as any).stopPropagation();
+        }
+      }
+      if (shouldPreventDefault(ref)) {
+        if ('preventDefault' in event && typeof (event as any).preventDefault === 'function') {
+          (event as any).preventDefault();
+        }
+      }
+    }
+
     const eventData = extractEventData(args);
     // Fire-and-forget — React event handlers are synchronous
     executor(eventData, args);
@@ -388,6 +426,13 @@ function extractEventData(args: unknown[]): Record<string, unknown> {
     const event = first as React.SyntheticEvent<HTMLInputElement>;
     const target = event.target as HTMLInputElement;
     const data: Record<string, unknown> = {};
+
+    data.defaultPrevented = event.defaultPrevented;
+    data.default_prevented = event.defaultPrevented;
+    if (typeof (event as any).isPropagationStopped === 'function') {
+      data.propagationStopped = (event as any).isPropagationStopped();
+      data.propagation_stopped = (event as any).isPropagationStopped();
+    }
 
     // Only extract form-field properties from actual form elements.
     // Buttons and their children have empty/undefined value/name which

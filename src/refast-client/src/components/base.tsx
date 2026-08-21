@@ -1,10 +1,7 @@
 import React from 'react';
 import { cn } from '../utils';
 
-interface ContainerProps {
-  id?: string;
-  className?: string;
-  style?: React.CSSProperties;
+interface ContainerProps extends React.HTMLAttributes<HTMLDivElement> {
   children?: React.ReactNode;
   'data-refast-id'?: string;
 }
@@ -33,10 +30,7 @@ export function Container({
   );
 }
 
-interface TextProps {
-  id?: string;
-  className?: string;
-  style?: React.CSSProperties;
+interface TextProps extends React.HTMLAttributes<HTMLSpanElement> {
   children?: React.ReactNode;
   'data-refast-id'?: string;
 }

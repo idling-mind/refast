@@ -177,6 +177,8 @@ class Context(Generic[T]):
         props: list[str] | None = None,
         debounce: int = 0,
         throttle: int = 0,
+        stop_propagation: bool = False,
+        prevent_default: bool = False,
         on_error: Callable[..., Any] | None = None,
         **bound_args: Any,
     ) -> Callback:
@@ -229,6 +231,8 @@ class Context(Generic[T]):
             props=props,
             debounce=debounce,
             throttle=throttle,
+            stop_propagation=stop_propagation,
+            prevent_default=prevent_default,
         )
 
         # Register on this context (per-connection, auto-cleared on page render)
@@ -244,6 +248,8 @@ class Context(Generic[T]):
         *,
         debounce: int = 0,
         throttle: int = 0,
+        stop_propagation: bool = False,
+        prevent_default: bool = False,
         **bound_args: Any,
     ) -> JsCallback:
         """
@@ -321,7 +327,14 @@ class Context(Generic[T]):
             For security, avoid using user-provided strings in `code`.
             Bound arguments are properly serialized and safe to use.
         """
-        return JsCallback(code=code, bound_args=bound_args, debounce=debounce, throttle=throttle)
+        return JsCallback(
+            code=code,
+            bound_args=bound_args,
+            debounce=debounce,
+            throttle=throttle,
+            stop_propagation=stop_propagation,
+            prevent_default=prevent_default,
+        )
 
     def bound_js(
         self,
@@ -330,6 +343,8 @@ class Context(Generic[T]):
         *args: Any,
         debounce: int = 0,
         throttle: int = 0,
+        stop_propagation: bool = False,
+        prevent_default: bool = False,
         **kwargs: Any,
     ) -> BoundJsCallback:
         """
@@ -385,6 +400,8 @@ class Context(Generic[T]):
             kwargs=kwargs,
             debounce=debounce,
             throttle=throttle,
+            stop_propagation=stop_propagation,
+            prevent_default=prevent_default,
         )
 
     def save_prop(
@@ -393,6 +410,8 @@ class Context(Generic[T]):
         *,
         debounce: int = 0,
         throttle: int = 0,
+        stop_propagation: bool = False,
+        prevent_default: bool = False,
     ) -> SaveProp:
         """
         Create a save_prop action that saves event data in the frontend prop store.
@@ -428,13 +447,21 @@ class Context(Generic[T]):
             )
             ```
         """
-        return SaveProp(name=name, debounce=debounce, throttle=throttle)
+        return SaveProp(
+            name=name,
+            debounce=debounce,
+            throttle=throttle,
+            stop_propagation=stop_propagation,
+            prevent_default=prevent_default,
+        )
 
     def chain(
         self,
         actions: list[Any],
         *,
         mode: str = "serial",
+        stop_propagation: bool = False,
+        prevent_default: bool = False,
     ) -> ChainedAction:
         """
         Compose multiple actions to fire on a single event.
@@ -498,7 +525,12 @@ class Context(Generic[T]):
             )
             ```
         """
-        return ChainedAction(actions=actions, mode=mode)
+        return ChainedAction(
+            actions=actions,
+            mode=mode,
+            stop_propagation=stop_propagation,
+            prevent_default=prevent_default,
+        )
 
     async def call_js(
         self,

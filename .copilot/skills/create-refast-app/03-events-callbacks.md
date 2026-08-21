@@ -97,6 +97,38 @@ rc.Input(on_change=ctx.callback(search, debounce=300))
 rc.Input(on_change=ctx.callback(update, throttle=200))
 ```
 
+### Event Modifiers — `stop_propagation` and `prevent_default`
+
+Control DOM event propagation and default browser behaviors:
+* `stop_propagation=True`: Stops the event from bubbling up to parent components (calls `event.stopPropagation()`).
+* `prevent_default=True`: Prevents the browser's default action (calls `event.preventDefault()`).
+
+These parameters are keyword-only and can be used on any action builder (`ctx.callback()`, `ctx.js()`, `ctx.bound_js()`, `ctx.save_prop()`, `ctx.chain()`):
+
+```python
+# Intercept link click to run python callback without navigating the page
+rc.Link(
+    text="Execute Action",
+    href="https://google.com",
+    on_click=ctx.callback(handle_click, prevent_default=True)
+)
+
+# Intercept inner click to prevent parent container's on_click from firing
+rc.Container(
+    on_click=ctx.callback(handle_outer_click),
+    children=[
+        rc.Button(
+            "Inner Action",
+            on_click=ctx.callback(handle_inner_click, stop_propagation=True)
+        )
+    ]
+)
+```
+
+During event bubbling, parent components can inspect the modifier status of child events via `ctx.event_data`:
+* **`default_prevented`**: `True` if a child event handler called `preventDefault()`.
+* **`propagation_stopped`**: `True` if a child event handler called `stopPropagation()`.
+
 ### `ctx.event_data` — Raw Event Payload
 
 Each component fires specific event data. Access it in the callback:

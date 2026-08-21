@@ -212,6 +212,7 @@ class Container(Component):
     def __init__(
         self,
         children: ChildrenType = None,
+        on_click: Any = None,
         id: str | None = None,
         class_name: str = "",
         style: dict[str, Any] | None = None,
@@ -226,16 +227,24 @@ class Container(Component):
             extra_props=extra_props,
         )
         self.add_children(children)
+        self.on_click = on_click
 
     def render(self) -> dict[str, Any]:
+        props = {
+            "class_name": self.class_name,
+            "style": self.style,
+            **self._serialize_extra_props(),
+        }
+        if self.on_click is not None:
+            props["on_click"] = (
+                self.on_click.serialize()
+                if hasattr(self.on_click, "serialize") and callable(self.on_click.serialize)
+                else self.on_click
+            )
         return {
             "type": self.component_type,
             "id": self.id,
-            "props": {
-                "class_name": self.class_name,
-                "style": self.style,
-                **self._serialize_extra_props(),
-            },
+            "props": props,
             "children": self._render_children(),
         }
 
@@ -255,6 +264,7 @@ class Text(Component):
     def __init__(
         self,
         content: str,
+        on_click: Any = None,
         id: str | None = None,
         class_name: str = "",
         style: dict[str, Any] | None = None,
@@ -269,16 +279,24 @@ class Text(Component):
             extra_props=extra_props,
         )
         self.content = content
+        self.on_click = on_click
 
     def render(self) -> dict[str, Any]:
+        props = {
+            "class_name": self.class_name,
+            "style": self.style,
+            **self._serialize_extra_props(),
+        }
+        if self.on_click is not None:
+            props["on_click"] = (
+                self.on_click.serialize()
+                if hasattr(self.on_click, "serialize") and callable(self.on_click.serialize)
+                else self.on_click
+            )
         return {
             "type": self.component_type,
             "id": self.id,
-            "props": {
-                "class_name": self.class_name,
-                "style": self.style,
-                **self._serialize_extra_props(),
-            },
+            "props": props,
             "children": [self.content],
         }
 

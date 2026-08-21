@@ -47,3 +47,39 @@ def find(root: Component, target_id: str) -> Component | None:
 def find_component_in_tree(root: Component, target_id: str) -> Component | None:
     """Alias for :func:`find`; kept for backward compatibility."""
     return find(root, target_id)
+
+
+def find_components(root: Component, target_ids: set[str]) -> dict[str, Component]:
+    """Find all components in the tree whose ID is in *target_ids*.
+
+    Uses a single traversal to locate all components, stopping early if all
+    targets have been found.
+
+    Args:
+        root: The root of the component subtree to search.
+        target_ids: The set of component IDs to look for.
+
+    Returns:
+        A dictionary mapping found component IDs to their Component instances.
+    """
+    found: dict[str, Component] = {}
+    remaining = set(target_ids)
+    if not remaining:
+        return found
+
+    def traverse(node: Component) -> None:
+        if not remaining:
+            return
+        if node.id in remaining:
+            found[node.id] = node
+            remaining.remove(node.id)
+            if not remaining:
+                return
+        for child in node._traversal_children():
+            traverse(child)
+            if not remaining:
+                return
+
+    traverse(root)
+    return found
+

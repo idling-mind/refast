@@ -24,6 +24,8 @@ class AppState:
     def __init__(self):
         self.counter_full = 0
         self.counter_partial = 0
+        self.counter_multi_1 = 0
+        self.counter_multi_2 = 0
         self.random_val = 0
 
 
@@ -59,6 +61,20 @@ async def do_partial_refresh(ctx: Context):
     await ctx.refresh(target_id="partial-refresh-area")
 
 
+async def do_multi_refresh(ctx: Context):
+    """Update state and refresh multiple target components simultaneously."""
+    state.counter_multi_1 += 1
+    state.counter_multi_2 += 1
+    state.random_val = random.randint(1, 100)
+
+    # Using per-session state (ctx.state)
+    current_count = ctx.state.get("session_counter", 0)
+    ctx.state["session_counter"] = current_count + 1
+
+    # Refresh both targets in a single WebSocket batch message
+    await ctx.refresh(target_id=["multi-refresh-area-1", "multi-refresh-area-2"])
+
+
 @ui.page("/")
 def home(ctx: Context):
     # Retrieve session state with default
@@ -79,13 +95,14 @@ def home(ctx: Context):
                 children=[
                     Heading("State Context", level=3, class_name="font-bold mb-2"),
                     Text(
-                        f"Global App State (Shared): Full={state.counter_full}, Partial={state.counter_partial}"
+                        f"Global App State (Shared): Full={state.counter_full}, Partial={state.counter_partial}, "
+                        f"Multi-1={state.counter_multi_1}, Multi-2={state.counter_multi_2}"
                     ),
                     Text(f"Session State (ctx.state, Per-User): {session_count}"),
                 ],
             ),
             Container(
-                class_name="grid grid-cols-1 md:grid-cols-2 gap-8",
+                class_name="grid grid-cols-1 lg:grid-cols-3 gap-8",
                 children=[
                     # Left Column: Full Refresh
                     Card(
@@ -136,7 +153,7 @@ def home(ctx: Context):
                             )
                         ],
                     ),
-                    # Right Column: Partial Refresh
+                    # Middle Column: Partial Refresh
                     Card(
                         title="Scenario 2: Partial Refresh",
                         children=[
@@ -176,12 +193,77 @@ def home(ctx: Context):
                                     Button(
                                         "Refresh Target ID (ctx.refresh(target_id=...))",
                                         on_click=ctx.callback(do_partial_refresh),
-                                        variant="default",  # Green/Primary by default in shadcn
+                                        variant="default",
                                         class_name="w-full bg-green-600 hover:bg-green-700",
                                     ),
                                     Text(
                                         "Notice: Focus remains inside this input box!",
                                         class_name="text-xs text-green-600 italic",
+                                    ),
+                                ],
+                            )
+                        ],
+                    ),
+                    # Right Column: Multiple Target Refresh
+                    Card(
+                        title="Scenario 3: Multi-Target Refresh",
+                        children=[
+                            Container(
+                                class_name="space-y-4 p-4",
+                                children=[
+                                    Text(
+                                        "Clicking below refreshes BOTH areas simultaneously.",
+                                        class_name="text-sm font-semibold",
+                                    ),
+                                    Row(
+                                        class_name="gap-2",
+                                        children=[
+                                            Container(
+                                                id="multi-refresh-area-1",
+                                                class_name="flex-1 bg-blue-50 p-3 rounded border border-blue-200",
+                                                children=[
+                                                    Text("Area 1", class_name="text-xs font-bold text-blue-800"),
+                                                    Text(
+                                                        f"Count: {state.counter_multi_1}",
+                                                        class_name="text-base font-bold text-blue-700",
+                                                    ),
+                                                ],
+                                            ),
+                                            Container(
+                                                id="multi-refresh-area-2",
+                                                class_name="flex-1 bg-purple-50 p-3 rounded border border-purple-200",
+                                                children=[
+                                                    Text("Area 2", class_name="text-xs font-bold text-purple-800"),
+                                                    Text(
+                                                        f"Count: {state.counter_multi_2}",
+                                                        class_name="text-base font-bold text-purple-700",
+                                                    ),
+                                                ],
+                                            ),
+                                        ],
+                                    ),
+                                    Row(
+                                        class_name="bg-gray-50 p-2 rounded border text-center justify-center",
+                                        children=[
+                                            Text(
+                                                f"Shared Random Val: {state.random_val}",
+                                                class_name="text-xs text-gray-600",
+                                            )
+                                        ],
+                                    ),
+                                    Input(
+                                        name="multi-refresh-input",
+                                        placeholder="Type here then click Refresh...",
+                                        class_name="w-full",
+                                    ),
+                                    Button(
+                                        "Refresh Areas (ctx.refresh(target_id=[...]))",
+                                        on_click=ctx.callback(do_multi_refresh),
+                                        class_name="w-full bg-blue-600 hover:bg-blue-700",
+                                    ),
+                                    Text(
+                                        "Notice: Both areas update in a single WebSocket batch!",
+                                        class_name="text-xs text-blue-600 italic",
                                     ),
                                 ],
                             )
@@ -199,6 +281,11 @@ def home(ctx: Context):
                     ),
                     Text(
                         "2. Call `await ctx.refresh(target_id='my-target')` in your event handler.",
+                        class_name="code block mb-1",
+                    ),
+                    Text(
+                        "3. For multiple sections, pass a list/set/tuple of target IDs: "
+                        "`await ctx.refresh(target_id=['target-1', 'target-2'])`",
                         class_name="code block",
                     ),
                 ],

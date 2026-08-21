@@ -112,3 +112,136 @@ class TestContextRefresh:
         # Verify correct page func called
         # Note: We can't assert calls on _pages.get because it's a real dict method
         mock_page_func.assert_called_with(ctx)
+
+    async def test_partial_refresh_multiple_found(self):
+        """Test partial refresh when multiple target components are found."""
+        mock_ws = AsyncMock()
+        mock_app = MagicMock()
+
+        target_id1 = "target-1"
+        target_id2 = "target-2"
+        comp1 = MockComponent(id=target_id1)
+        comp2 = MockComponent(id=target_id2)
+        parent_comp = MockComponent(id="parent")
+        parent_comp.add_children([comp1, comp2])
+
+        mock_page_func = MagicMock(return_value=parent_comp)
+        mock_app._pages = {"/": mock_page_func}
+        mock_app.match_route.return_value = (mock_page_func, {})
+
+        ctx = Context(websocket=mock_ws, app=mock_app)
+
+        await ctx.refresh(target_id=[target_id1, target_id2])
+
+        mock_ws.send_json.assert_called_with(
+            {
+                "type": "update",
+                "componentUpdates": [
+                    {
+                        "targetId": target_id1,
+                        "operation": "replace",
+                        "component": comp1.render(),
+                    },
+                    {
+                        "targetId": target_id2,
+                        "operation": "replace",
+                        "component": comp2.render(),
+                    },
+                ],
+            }
+        )
+
+    async def test_partial_refresh_multiple_some_missing(self):
+        """Test partial refresh when some target components are missing."""
+        mock_ws = AsyncMock()
+        mock_app = MagicMock()
+
+        target_id1 = "target-1"
+        comp1 = MockComponent(id=target_id1)
+        parent_comp = MockComponent(id="parent")
+        parent_comp.add_children([comp1])
+
+        mock_page_func = MagicMock(return_value=parent_comp)
+        mock_app._pages = {"/": mock_page_func}
+        mock_app.match_route.return_value = (mock_page_func, {})
+
+        ctx = Context(websocket=mock_ws, app=mock_app)
+
+        await ctx.refresh(target_id=[target_id1, "missing-id"])
+
+        mock_ws.send_json.assert_called_with(
+            {
+                "type": "update",
+                "componentUpdates": [
+                    {
+                        "targetId": target_id1,
+                        "operation": "replace",
+                        "component": comp1.render(),
+                    }
+                ],
+            }
+        )
+
+    async def test_partial_refresh_multiple_single_item(self):
+        """Test partial refresh with a list containing a single item uses batch format."""
+        mock_ws = AsyncMock()
+        mock_app = MagicMock()
+
+        target_id1 = "target-1"
+        comp1 = MockComponent(id=target_id1)
+        parent_comp = MockComponent(id="parent")
+        parent_comp.add_children([comp1])
+
+        mock_page_func = MagicMock(return_value=parent_comp)
+        mock_app._pages = {"/": mock_page_func}
+        mock_app.match_route.return_value = (mock_page_func, {})
+
+        ctx = Context(websocket=mock_ws, app=mock_app)
+
+        await ctx.refresh(target_id=[target_id1])
+
+        mock_ws.send_json.assert_called_with(
+            {
+                "type": "update",
+                "componentUpdates": [
+                    {
+                        "targetId": target_id1,
+                        "operation": "replace",
+                        "component": comp1.render(),
+                    }
+                ],
+            }
+        )
+
+    async def test_find_components_early_termination(self):
+        """Test that find_components halts traversal once all IDs are found."""
+        from refast.utils.component import find_components
+
+        called_traversals = []
+
+        class SpyComponent(MockComponent):
+            def _traversal_children(self):
+                called_traversals.append(self.id)
+                return super()._traversal_children()
+
+        grand_child = SpyComponent(id="grand-child")
+        child1 = SpyComponent(id="child-1")
+        child1.add_children([grand_child])
+        child2 = SpyComponent(id="child-2")
+        parent = SpyComponent(id="parent")
+        parent.add_children([child1, child2])
+
+        # If we search for {"parent"}, child1 and child2 and grand_child should never be traversed
+        found = find_components(parent, {"parent"})
+        assert len(found) == 1
+        assert "parent" in found
+        assert called_traversals == []  # parent itself is found, no traversal children called
+
+        called_traversals.clear()
+        # If we search for {"child-1"}, parent yields children, child-1 is found,
+        # and child-2/grand-child are not traversed.
+        found = find_components(parent, {"child-1"})
+        assert len(found) == 1
+        assert "child-1" in found
+        assert called_traversals == ["parent"]  # only parent yielded its children
+

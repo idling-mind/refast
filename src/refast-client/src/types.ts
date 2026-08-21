@@ -108,6 +108,16 @@ export type AnyActionRef = SingleActionRef | ChainedActionRef;
  */
 export type AnyCallbackRef = AnyActionRef;
 
+export interface ComponentUpdate {
+  targetId: string;
+  operation: 'replace' | 'append' | 'prepend' | 'remove' | 'update_props' | 'update_children' | 'append_prop';
+  component?: ComponentTree;
+  props?: Record<string, unknown>;
+  children?: (ComponentTree | string)[];
+  propName?: string;
+  value?: unknown;
+}
+
 /**
  * Update message from backend.
  */
@@ -123,6 +133,7 @@ export interface UpdateMessage {
   component?: ComponentTree;
   props?: Record<string, unknown>;
   children?: (ComponentTree | string)[];
+  componentUpdates?: ComponentUpdate[];
   // append_prop specific fields
   propName?: string;
   value?: unknown;

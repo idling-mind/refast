@@ -212,7 +212,43 @@ export function useStateManager(initialTree?: ComponentTree) {
     (message: UpdateMessage) => {
       switch (message.type) {
         case 'update':
-          if (message.targetId && message.operation) {
+          const componentUpdates = message.componentUpdates;
+          if (componentUpdates && Array.isArray(componentUpdates)) {
+            setState((s) => {
+              if (!s.componentTree) return s;
+
+              const updatesMap = new Map<string, { update: ComponentTree | null; operation: string }>();
+
+              for (const update of componentUpdates) {
+                if (update.targetId && update.operation) {
+                  let updateObj: ComponentTree | null = update.component || null;
+
+                  if (update.operation === 'update_children' && update.children) {
+                    updateObj = { type: '', id: '', props: {}, children: update.children } as ComponentTree;
+                  } else if (update.operation === 'update_props' && (update.props || update.children)) {
+                    updateObj = { type: '', id: '', props: update.props || {}, children: update.children || [] } as ComponentTree;
+                    (updateObj as any).__hasChildren = 'children' in update;
+
+                    if (update.props && 'value' in update.props && update.targetId) {
+                      refastBus.emit('refast:force-value-sync', {
+                        targetId: update.targetId,
+                        value: update.props.value,
+                      });
+                    }
+                  } else if (update.operation === 'append_prop' && update.propName !== undefined) {
+                    updateObj = { type: '', id: '', props: { __propName: update.propName, __value: update.value }, children: [] } as ComponentTree;
+                  }
+
+                  updatesMap.set(update.targetId, { update: updateObj, operation: update.operation });
+                }
+              }
+
+              if (updatesMap.size === 0) return s;
+
+              const newTree = applyUpdates(s.componentTree, updatesMap);
+              return { ...s, componentTree: newTree };
+            });
+          } else if (message.targetId && message.operation) {
             // Build the update object based on operation type
             let updateObj: ComponentTree | null = message.component || null;
             
@@ -696,4 +732,206 @@ function getComponentPathInPropValue(
     if (found) return found;
   }
   return null;
+}
+
+/**
+ * Apply multiple update operations to a component tree in a single pass.
+ */
+export function applyUpdates(
+  tree: ComponentTree,
+  updatesMap: Map<string, { update: ComponentTree | null; operation: string }>
+): ComponentTree {
+  if (updatesMap.size === 0) return tree;
+
+  let currentTree = tree;
+
+  // Check if this node itself is a target
+  const targetUpdate = updatesMap.get(tree.id);
+  if (targetUpdate) {
+    const { update, operation } = targetUpdate;
+    switch (operation) {
+      case 'replace':
+        currentTree = update || tree;
+        break;
+
+      case 'update_props': {
+        const newProps = update?.props || {};
+        if ('value' in newProps) {
+          syncPropStoreForComponent(tree, newProps.value);
+        }
+        const result: ComponentTree = {
+          ...tree,
+          props: { ...tree.props, ...newProps },
+        };
+        if ((update as any)?.__hasChildren) {
+          result.children = update?.children || [];
+        }
+        currentTree = result;
+        break;
+      }
+
+      case 'update_children':
+        currentTree = {
+          ...tree,
+          children: update?.children || [],
+        };
+        break;
+
+      case 'remove':
+        // Can't remove self, handled by parent
+        break;
+
+      case 'append':
+        if (update) {
+          currentTree = {
+            ...tree,
+            children: [...(tree.children || []), update],
+          };
+        }
+        break;
+
+      case 'prepend':
+        if (update) {
+          currentTree = {
+            ...tree,
+            children: [update, ...(tree.children || [])],
+          };
+        }
+        break;
+
+      case 'append_prop': {
+        const propName = update?.props?.__propName as string;
+        const value = update?.props?.__value;
+        if (propName) {
+          const currentValue = tree.props[propName];
+          let newValue: unknown;
+
+          if (typeof currentValue === 'string' && typeof value === 'string') {
+            newValue = currentValue + value;
+          } else if (Array.isArray(currentValue)) {
+            if (Array.isArray(value)) {
+              newValue = [...currentValue, ...value];
+            } else {
+              newValue = [...currentValue, value];
+            }
+          } else if (currentValue === undefined || currentValue === null) {
+            if (typeof value === 'string') {
+              newValue = value;
+            } else if (Array.isArray(value)) {
+              newValue = value;
+            } else {
+              newValue = [value];
+            }
+          } else {
+            newValue = value;
+          }
+
+          currentTree = {
+            ...tree,
+            props: { ...tree.props, [propName]: newValue },
+          };
+        }
+        break;
+      }
+    }
+  }
+
+  // Recursively apply updates to children
+  const currentChildren = currentTree.children || [];
+  let hasChanges = false;
+  const newChildren: (ComponentTree | string)[] = [];
+
+  for (const child of currentChildren) {
+    if (typeof child === 'string') {
+      newChildren.push(child);
+      continue;
+    }
+
+    // Handle remove operation for direct children
+    const childUpdate = updatesMap.get(child.id);
+    if (childUpdate && childUpdate.operation === 'remove') {
+      hasChanges = true;
+      continue;
+    }
+
+    const updatedChild = applyUpdates(child, updatesMap);
+    if (updatedChild !== child) {
+      hasChanges = true;
+    }
+    newChildren.push(updatedChild);
+  }
+
+  let resultTree = currentTree;
+  if (hasChanges) {
+    resultTree = {
+      ...currentTree,
+      children: newChildren,
+    };
+  }
+
+  // Also search through props values for embedded ComponentTree objects
+  const currentProps = resultTree.props as Record<string, unknown> | undefined;
+  if (currentProps) {
+    let propsChanged = false;
+    const newProps: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(currentProps)) {
+      const r = applyUpdatesInPropValue(val, updatesMap);
+      if (r.changed) propsChanged = true;
+      newProps[key] = r.value;
+    }
+    if (propsChanged) {
+      resultTree = { ...resultTree, props: newProps as ComponentTree['props'] };
+    }
+  }
+
+  return resultTree;
+}
+
+function applyUpdatesInPropValue(
+  val: unknown,
+  updatesMap: Map<string, { update: ComponentTree | null; operation: string }>
+): { value: unknown; changed: boolean } {
+  if (val === null || val === undefined || typeof val !== 'object') {
+    return { value: val, changed: false };
+  }
+
+  if (Array.isArray(val)) {
+    let changed = false;
+    const newArr: unknown[] = [];
+    for (const item of val as unknown[]) {
+      if (
+        item !== null &&
+        typeof item === 'object' &&
+        !Array.isArray(item)
+      ) {
+        const obj = item as Record<string, unknown>;
+        if (typeof obj.type === 'string' && typeof obj.id === 'string') {
+          const itemUpdate = updatesMap.get(obj.id);
+          if (itemUpdate && itemUpdate.operation === 'remove') {
+            changed = true;
+            continue;
+          }
+        }
+      }
+      const r = applyUpdatesInPropValue(item, updatesMap);
+      if (r.changed) changed = true;
+      newArr.push(r.value);
+    }
+    return { value: changed ? newArr : val, changed };
+  }
+
+  const obj = val as Record<string, unknown>;
+  if (typeof obj.type === 'string' && 'id' in obj) {
+    const updated = applyUpdates(obj as unknown as ComponentTree, updatesMap);
+    return { value: updated, changed: updated !== (obj as unknown) };
+  }
+
+  let changed = false;
+  const newObj: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    const r = applyUpdatesInPropValue(v, updatesMap);
+    if (r.changed) changed = true;
+    newObj[k] = r.value;
+  }
+  return { value: changed ? newObj : val, changed };
 }

@@ -923,7 +923,11 @@ class Context(Generic[T]):
                 message["target"] = target
             await self._websocket.send_json(message)
 
-    async def refresh(self, path: str | None = None, target_id: str | None = None) -> None:
+    async def refresh(
+        self,
+        path: str | None = None,
+        target_id: str | list[str] | set[str] | tuple[str] | None = None,
+    ) -> None:
         """
         Refresh the current page by re-rendering it.
 
@@ -932,8 +936,9 @@ class Context(Generic[T]):
 
         Args:
             path: Optional path to refresh. If not provided, uses "/" as default.
-            target_id: Optional ID of a specific component to refresh. If provided,
-                       only that component and its children will be updated on the client.
+            target_id: Optional ID(s) of specific components to refresh. If provided,
+                       only those components and their children will be updated on the client.
+                       Can be a single string ID or a sequence of string IDs.
                        This is useful for avoiding full page re-renders and preventing
                        focus loss in unrelated inputs.
         """
@@ -951,28 +956,54 @@ class Context(Generic[T]):
                 component = page_func(self)
 
                 if target_id:
-                    # Partial refresh: Find and update only the target component
+                    # Partial refresh: Find and update target component(s)
                     # Lazy import to avoid circular dependencies
-                    from refast.utils.component import find_component_in_tree
+                    from refast.utils.component import find_components
+
+                    if isinstance(target_id, str):
+                        target_ids = {target_id}
+                        is_single = True
+                    else:
+                        target_ids = set(target_id)
+                        is_single = False
 
                     # Ensure component is valid before traversing
                     if hasattr(component, "render"):
-                        target_component = find_component_in_tree(component, target_id)
+                        found_map = find_components(component, target_ids)
 
-                        if target_component:
-                            component_data = target_component.render()
-                            await self._websocket.send_json(
-                                {
-                                    # Use 'replace' operation to safely swap the component
-                                    "type": "update",
-                                    "targetId": target_id,
-                                    "operation": "replace",
-                                    "component": component_data,
-                                }
-                            )
+                        if is_single:
+                            single_id = next(iter(target_ids))
+                            target_component = found_map.get(single_id)
+                            if target_component:
+                                component_data = target_component.render()
+                                await self._websocket.send_json(
+                                    {
+                                        "type": "update",
+                                        "targetId": single_id,
+                                        "operation": "replace",
+                                        "component": component_data,
+                                    }
+                                )
                         else:
-                            # Target not found in the fresh render
-                            pass
+                            updates = []
+                            # Iterate in original order if target_id is a list/tuple
+                            for tid in target_id:
+                                target_component = found_map.get(tid)
+                                if target_component:
+                                    updates.append(
+                                        {
+                                            "targetId": tid,
+                                            "operation": "replace",
+                                            "component": target_component.render(),
+                                        }
+                                    )
+                            if updates:
+                                await self._websocket.send_json(
+                                    {
+                                        "type": "update",
+                                        "componentUpdates": updates,
+                                    }
+                                )
                 else:
                     # Full page refresh (default behavior)
                     component_data = component.render() if hasattr(component, "render") else {}

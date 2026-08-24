@@ -2,7 +2,10 @@ import React, { type JSX } from 'react';
 import { ExternalLink, Copy, Check, X } from 'lucide-react';
 import { cn } from '../../utils';
 import { Icon } from './icon';
+import { Badge } from './feedback';
 import { ComponentRenderer } from '../ComponentRenderer';
+import { componentRegistry } from '../registry';
+import { refastBus } from '../../utils/eventBus';
 
 /**
  * Internal copy-to-clipboard button shown on hover over code blocks.
@@ -864,159 +867,207 @@ export function Markdown({
   const remarkMath = latexCache?.remarkMath || null;
   const rehypeKatex = latexCache?.rehypeKatex || null;
 
+  const [extensionEpoch, setExtensionEpoch] = React.useState<number>(0);
+  React.useEffect(() => {
+    return refastBus.on('refast:extension-loaded', () => setExtensionEpoch((v) => v + 1));
+  }, []);
+
+  const processedContent = React.useMemo(() => {
+    const componentNames = componentRegistry.list();
+    return markOpenComponents(content, componentNames);
+  }, [content, extensionEpoch]);
+
+  const hasCustomTags = React.useMemo(() => {
+    const componentNames = componentRegistry.list();
+    if (componentNames.length === 0) return false;
+    const tagNamesJoined = componentNames.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+    const regex = new RegExp(`<(${tagNamesJoined})(?:\\s|/?>)`, 'i');
+    return regex.test(content);
+  }, [content, extensionEpoch]);
+
+  const shouldAllowHtml = allowHtml || hasCustomTags;
+
   // Custom components for styling
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const components = React.useMemo<Record<string, React.ComponentType<any>>>(() => ({
-    // Headers
-    h1: ({ children }) => (
-      <h1 className="scroll-m-20 text-4xl font-extrabold tracking-tight lg:text-5xl mb-4">
-        {children}
-      </h1>
-    ),
-    h2: ({ children }) => (
-      <h2 className="scroll-m-20 border-b pb-2 text-3xl font-semibold tracking-tight first:mt-0 mt-8 mb-4">
-        {children}
-      </h2>
-    ),
-    h3: ({ children }) => (
-      <h3 className="scroll-m-20 text-2xl font-semibold tracking-tight mt-6 mb-3">
-        {children}
-      </h3>
-    ),
-    h4: ({ children }) => (
-      <h4 className="scroll-m-20 text-xl font-semibold tracking-tight mt-4 mb-2">
-        {children}
-      </h4>
-    ),
-    // Paragraph
-    p: ({ children }) => (
-      <p className="leading-7 [&:not(:first-child)]:mt-4">{children}</p>
-    ),
-    // Lists
-    ul: ({ children }) => (
-      <ul className="my-4 ml-6 list-disc [&>li]:mt-2">{children}</ul>
-    ),
-    ol: ({ children }) => (
-      <ol className="my-4 ml-6 list-decimal [&>li]:mt-2">{children}</ol>
-    ),
-    // Blockquote
-    blockquote: ({ children }) => (
-      <blockquote className="mt-6 border-l-2 pl-6 italic text-muted-foreground">
-        {children}
-      </blockquote>
-    ),
-    // Code with syntax highlighting
-    code: ({ className, children }) => {
-      // Fenced code blocks (even without a language) always end with a trailing \n;
-      // inline code does not.  Using only !className incorrectly treats no-language
-      // fenced blocks as inline code.
-      const isInline = !className && !String(children).endsWith('\n');
-      if (isInline) {
+  const components = React.useMemo<Record<string, React.ComponentType<any>>>(() => {
+    const baseComponents: Record<string, React.ComponentType<any>> = {
+      // Headers
+      h1: ({ children }) => (
+        <h1 className="scroll-m-20 text-4xl font-extrabold tracking-tight lg:text-5xl mb-4">
+          {children}
+        </h1>
+      ),
+      h2: ({ children }) => (
+        <h2 className="scroll-m-20 border-b pb-2 text-3xl font-semibold tracking-tight first:mt-0 mt-8 mb-4">
+          {children}
+        </h2>
+      ),
+      h3: ({ children }) => (
+        <h3 className="scroll-m-20 text-2xl font-semibold tracking-tight mt-6 mb-3">
+          {children}
+        </h3>
+      ),
+      h4: ({ children }) => (
+        <h4 className="scroll-m-20 text-xl font-semibold tracking-tight mt-4 mb-2">
+          {children}
+        </h4>
+      ),
+      // Paragraph
+      p: ({ children }) => (
+        <p className="leading-7 [&:not(:first-child)]:mt-4">{children}</p>
+      ),
+      // Lists
+      ul: ({ children }) => (
+        <ul className="my-4 ml-6 list-disc [&>li]:mt-2">{children}</ul>
+      ),
+      ol: ({ children }) => (
+        <ol className="my-4 ml-6 list-decimal [&>li]:mt-2">{children}</ol>
+      ),
+      // Blockquote
+      blockquote: ({ children }) => (
+        <blockquote className="mt-6 border-l-2 pl-6 italic text-muted-foreground">
+          {children}
+        </blockquote>
+      ),
+      // Code with syntax highlighting
+      code: ({ className, children }) => {
+        // Fenced code blocks (even without a language) always end with a trailing \n;
+        // inline code does not.  Using only !className incorrectly treats no-language
+        // fenced blocks as inline code.
+        const isInline = !className && !String(children).endsWith('\n');
+        if (isInline) {
+          return (
+            <code className="relative rounded bg-muted px-[0.3rem] py-[0.2rem] font-mono text-sm font-semibold">
+              {children}
+            </code>
+          );
+        }
+        // Extract language from className (e.g., "language-javascript")
+        const match = /language-(\w+)/.exec(className || '');
+        const language = match ? match[1] : 'text';
+        const codeString = String(children).replace(/\n$/, '');
+
+        // Render Mermaid diagrams when enabled
+        if (enableMermaid && language === 'mermaid') {
+          return <MermaidDiagram code={codeString} theme={theme} />;
+        }
+
+        const currentHighlightStyle = highlightStyles ? highlightStyles[theme] : null;
+
+        if (SyntaxHighlighter && currentHighlightStyle) {
+          return (
+            <div className="relative group">
+              <div className="overflow-x-auto">
+                <SyntaxHighlighter
+                  language={language}
+                  style={currentHighlightStyle}
+                  customStyle={{
+                    margin: 0,
+                    borderRadius: '0',
+                    fontSize: '0.875rem',
+                  }}
+                  showLineNumbers={false}
+                >
+                  {codeString}
+                </SyntaxHighlighter>
+              </div>
+              <CopyButton text={codeString} />
+            </div>
+          );
+        }
         return (
-          <code className="relative rounded bg-muted px-[0.3rem] py-[0.2rem] font-mono text-sm font-semibold">
+          <code className="relative rounded bg-transparent font-mono text-sm">
             {children}
           </code>
         );
-      }
-      // Extract language from className (e.g., "language-javascript")
-      const match = /language-(\w+)/.exec(className || '');
-      const language = match ? match[1] : 'text';
-      const codeString = String(children).replace(/\n$/, '');
-
-      // Render Mermaid diagrams when enabled
-      if (enableMermaid && language === 'mermaid') {
-        return <MermaidDiagram code={codeString} theme={theme} />;
-      }
-
-      const currentHighlightStyle = highlightStyles ? highlightStyles[theme] : null;
-
-      if (SyntaxHighlighter && currentHighlightStyle) {
-        return (
-          <div className="relative group">
-            <div className="overflow-x-auto">
-              <SyntaxHighlighter
-                language={language}
-                style={currentHighlightStyle}
-                customStyle={{
-                  margin: 0,
-                  borderRadius: '0',
-                  fontSize: '0.875rem',
-                }}
-                showLineNumbers={false}
-              >
-                {codeString}
-              </SyntaxHighlighter>
+      },
+      pre: ({ children }) => {
+        // If using syntax highlighter, just render children (which will be the highlighted code)
+        const currentHighlightStyle = highlightStyles ? highlightStyles[theme] : null;
+        if (SyntaxHighlighter && currentHighlightStyle) {
+          return (
+            <div className="mb-4 mt-6 rounded-lg border overflow-hidden">
+              {children}
             </div>
-            <CopyButton text={codeString} />
-          </div>
-        );
-      }
-      return (
-        <code className="relative rounded bg-transparent font-mono text-sm">
-          {children}
-        </code>
-      );
-    },
-    pre: ({ children }) => {
-      // If using syntax highlighter, just render children (which will be the highlighted code)
-      const currentHighlightStyle = highlightStyles ? highlightStyles[theme] : null;
-      if (SyntaxHighlighter && currentHighlightStyle) {
-        return (
-          <div className="mb-4 mt-6 rounded-lg border overflow-hidden">
-            {children}
-          </div>
-        );
-      }
-      return (
-        <pre className={cn(
-          "mb-4 mt-6 overflow-x-auto rounded-lg border py-4 px-4",
-          theme === 'dark' ? 'bg-zinc-950 text-white' : 'bg-zinc-100 text-zinc-900'
-        )}>
-          {children}
-        </pre>
-      );
-    },
-    // Links
-    a: ({ href, children }) => (
-      <a
-        href={href}
-        className="font-medium text-primary underline underline-offset-4 hover:no-underline"
-        target={href?.startsWith('http') ? '_blank' : undefined}
-        rel={href?.startsWith('http') ? 'noopener noreferrer' : undefined}
-      >
-        {children}
-      </a>
-    ),
-    // Table
-    table: ({ children }) => (
-      <div className="my-6 w-full overflow-y-auto">
-        <table className="w-full">{children}</table>
-      </div>
-    ),
-    th: ({ children }) => (
-      <th className="border px-4 py-2 text-left font-bold [&[align=center]]:text-center [&[align=right]]:text-right">
-        {children}
-      </th>
-    ),
-    td: ({ children }) => (
-      <td className="border px-4 py-2 text-left [&[align=center]]:text-center [&[align=right]]:text-right">
-        {children}
-      </td>
-    ),
-    // Horizontal rule
-    hr: () => <hr className="my-6 border-muted" />,
-    img: ({ src, alt }) => {
-      if (src && src.startsWith('/refast-component/')) {
-        const componentId = src.substring(18);
-        const childTree = customComponents?.[componentId];
-        if (childTree) {
-          return <ComponentRenderer tree={childTree} />;
+          );
         }
-        return null;
+        return (
+          <pre className={cn(
+            "mb-4 mt-6 overflow-x-auto rounded-lg border py-4 px-4",
+            theme === 'dark' ? 'bg-zinc-950 text-white' : 'bg-zinc-100 text-zinc-900'
+          )}>
+            {children}
+          </pre>
+        );
+      },
+      // Links
+      a: ({ href, children }) => (
+        <a
+          href={href}
+          className="font-medium text-primary underline underline-offset-4 hover:no-underline"
+          target={href?.startsWith('http') ? '_blank' : undefined}
+          rel={href?.startsWith('http') ? 'noopener noreferrer' : undefined}
+        >
+          {children}
+        </a>
+      ),
+      // Table
+      table: ({ children }) => (
+        <div className="my-6 w-full overflow-y-auto">
+          <table className="w-full">{children}</table>
+        </div>
+      ),
+      th: ({ children }) => (
+        <th className="border px-4 py-2 text-left font-bold [&[align=center]]:text-center [&[align=right]]:text-right">
+          {children}
+        </th>
+      ),
+      td: ({ children }) => (
+        <td className="border px-4 py-2 text-left [&[align=center]]:text-center [&[align=right]]:text-right">
+          {children}
+        </td>
+      ),
+      // Horizontal rule
+      hr: () => <hr className="my-6 border-muted" />,
+      img: ({ src, alt }) => {
+        if (src && src.startsWith('/refast-component/')) {
+          const componentId = src.substring(18);
+          const childTree = customComponents?.[componentId];
+          if (childTree) {
+            return <ComponentRenderer tree={childTree} />;
+          }
+          return null;
+        }
+        return <img src={src} alt={alt} className="max-w-full h-auto rounded-md" />;
+      },
+    };
+
+    // Dynamically register all components from registry
+    const registryNames = componentRegistry.list();
+    for (const name of registryNames) {
+      const lowerName = name.toLowerCase();
+      if (baseComponents[lowerName]) {
+        continue;
       }
-      return <img src={src} alt={alt} className="max-w-full h-auto rounded-md" />;
-    },
-  }), [theme, SyntaxHighlighter, highlightStyles, enableMermaid, customComponents]);
+
+      baseComponents[lowerName] = ({ children, ...props }) => {
+        const isBuilding = props['data-building'] === 'true' || props['dataBuilding'] === 'true';
+        if (isBuilding) {
+          return <ComponentBuildingIndicator name={name}>{children}</ComponentBuildingIndicator>;
+        }
+
+        const tree = {
+          type: name,
+          props: props,
+          children: React.Children.toArray(children),
+        };
+
+        return <ComponentRenderer tree={tree as any} />;
+      };
+    }
+
+    return baseComponents;
+  }, [theme, SyntaxHighlighter, highlightStyles, enableMermaid, customComponents, extensionEpoch]);
 
   if (!ReactMarkdown) {
     // Loading state or fallback to raw content
@@ -1038,7 +1089,7 @@ export function Markdown({
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rehypePlugins: any[] = [];
-  if (allowHtml && rehypeRaw) rehypePlugins.push(rehypeRaw);
+  if (shouldAllowHtml && rehypeRaw) rehypePlugins.push(rehypeRaw);
   if (enableLatex && rehypeKatex) rehypePlugins.push(rehypeKatex);
 
   // Use theme as the key to support styling updates but prevent full unmounting/remounting
@@ -1058,7 +1109,7 @@ export function Markdown({
         rehypePlugins={rehypePlugins.length > 0 ? rehypePlugins : undefined}
         components={components}
       >
-        {content}
+        {processedContent}
       </ReactMarkdown>
     </div>
   );
@@ -1095,4 +1146,103 @@ export function Kbd({
       {children}
     </kbd>
   );
+}
+
+function ComponentBuildingIndicator({ name, children }: { name: string; children?: React.ReactNode }): React.ReactElement {
+  return (
+    <details open className="my-2 border border-muted/50 rounded-lg p-2 bg-muted/5 shadow-sm w-full">
+      <summary className="cursor-pointer list-none flex items-center select-none outline-none">
+        <Badge variant="secondary" className="flex items-center gap-1.5 font-mono text-xs cursor-pointer py-1 px-2.5">
+          <Icon name="refresh-cw" className="h-3.5 w-3.5 text-muted-foreground" />
+          Building {name}...
+        </Badge>
+      </summary>
+      {children && (
+        <div className="mt-2 text-xs text-muted-foreground font-mono max-h-[150px] overflow-y-auto w-full">
+          {children}
+        </div>
+      )}
+    </details>
+  );
+}
+
+function markOpenComponents(content: string, componentNames: string[]): string {
+  if (componentNames.length === 0) return content;
+  
+  const tagNamesJoined = componentNames.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const regex = new RegExp(`</(${tagNamesJoined})\\s*>|<(${tagNamesJoined})(?:\\s|/?>)`, 'gi');
+  
+  const tags: { type: 'open' | 'close'; name: string; index: number; length: number; endIndex: number }[] = [];
+  let match;
+  while ((match = regex.exec(content)) !== null) {
+    if (match[1]) {
+      tags.push({
+        type: 'close',
+        name: match[1].toLowerCase(),
+        index: match.index,
+        length: match[0].length,
+        endIndex: match.index + match[0].length
+      });
+    } else if (match[2]) {
+      let isSelfClosing = false;
+      const remaining = content.substring(match.index);
+      const tagEndIndex = remaining.indexOf('>');
+      const absTagEndIndex = tagEndIndex !== -1 ? match.index + tagEndIndex : -1;
+      
+      if (absTagEndIndex !== -1) {
+        const tagContent = remaining.substring(0, tagEndIndex);
+        if (tagContent.trim().endsWith('/')) {
+          isSelfClosing = true;
+        }
+      }
+
+      if (!isSelfClosing) {
+        tags.push({
+          type: 'open',
+          name: match[2].toLowerCase(),
+          index: match.index,
+          length: match[0].length,
+          endIndex: absTagEndIndex !== -1 ? absTagEndIndex + 1 : match.index + match[0].length
+        });
+      }
+    }
+  }
+  
+  const stacks: Record<string, number[]> = {};
+  
+  tags.forEach((tag, idx) => {
+    if (tag.type === 'open') {
+      if (!stacks[tag.name]) {
+        stacks[tag.name] = [];
+      }
+      stacks[tag.name].push(idx);
+    } else {
+      const stack = stacks[tag.name];
+      if (stack && stack.length > 0) {
+        stack.pop();
+      }
+    }
+  });
+  
+  const unclosedTagIndices = new Set<number>();
+  Object.values(stacks).forEach(stack => {
+    stack.forEach(idx => unclosedTagIndices.add(idx));
+  });
+  
+  if (unclosedTagIndices.size === 0) {
+    return content;
+  }
+  
+  let result = '';
+  let lastIdx = 0;
+  
+  tags.forEach((tag, idx) => {
+    if (unclosedTagIndices.has(idx)) {
+      const insertPos = tag.index + 1 + tag.name.length;
+      result += content.substring(lastIdx, insertPos) + ' data-building="true"';
+      lastIdx = insertPos;
+    }
+  });
+  result += content.substring(lastIdx);
+  return result;
 }

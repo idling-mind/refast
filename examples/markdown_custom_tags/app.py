@@ -29,6 +29,7 @@ from refast.components import (
     CardTitle,
     Container,
     Heading,
+    Iframe,
     Markdown,
     Progress,
     Row,
@@ -96,27 +97,69 @@ async def stream_markdown_with_tags(ctx: Context):
             children=children
         )
 
+    def make_iframe(content: str = "", height: str = "200px"):
+        return Iframe(srcdoc=content, height=height)
+
+    def make_calendar(id: str, selected_date: str | None = None):
+        return Calendar(
+            id=id,
+            mode="single",
+            selected=selected_date,
+            on_select=ctx.callback(on_date_select)
+        )
+
     custom_tags = {
         "Tag": make_tag,
         "CounterButton": make_button,
         "ProgressBar": make_progress,
         "ButtonRow": make_button_row,
+        "Iframe": make_iframe,
+        "DatePickerCalendar": make_calendar,
     }
 
     chunks = [
         "## Real-time Streaming of Custom Components\n\n",
-        "We can stream text chunk-by-chunk. Unfinished HTML tags are displayed as plain text, ",
+        "We can stream text chunk-by-chunk. ",
+        "Unfinished HTML tags are displayed as plain text with loading indications on the client, ",
         "but as soon as a tag becomes complete, Refast parses and renders it reactively!\n\n",
         "Here is a status label: <Tag label=\"Streaming...\" variant=\"secondary\" />\n\n",
         "Let's add a progress bar at 40%: ",
         "<ProgressBar id=\"progress-bar\" value=\"40\" />\n\n",
-        "We can also stream buttons with callback actions: "
+        "We can also stream buttons with callback actions: ",
         "<CounterButton label=\"Increment progress\" />\n\n",
         "We can also stream container tags containing multiple components:\n",
         "<ButtonRow>\n",
         "  <CounterButton label=\"Row Button 1\" variant=\"outline\" />\n",
         "  <CounterButton label=\"Row Button 2\" variant=\"secondary\" />\n",
         "</ButtonRow>\n\n",
+        "Now let's stream a highly detailed Iframe component rendering a customized card via iframe:\n",
+        "<Iframe height=\"320px\">\n",
+        "  <div style=\"padding: 20px; font-family: system-ui, sans-serif; background: linear-gradient(135deg, #0f172a, #1e293b); color: white; border-radius: 12px; border: 1px solid #334155;\">\n",
+        "    <div style=\"display: flex; align-items: center; gap: 10px; margin-bottom: 15px;\">\n",
+        "      <span style=\"background: #3b82f6; width: 12px; height: 12px; border-radius: 50%; display: inline-block;\"></span>\n",
+        "      <h3 style=\"margin: 0; font-size: 18px; font-weight: 600;\">Real-time Server Analytics</h3>\n",
+        "    </div>\n",
+        "    <p style=\"margin: 0 0 15px 0; color: #94a3b8; font-size: 14px;\">This panel displays sandbox statistics streamed directly from the Python backend.</p>\n",
+        "    <div style=\"display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 15px;\">\n",
+        "      <div style=\"background: #1e293b; padding: 12px; border-radius: 8px; border: 1px solid #475569;\">\n",
+        "        <div style=\"color: #64748b; font-size: 11px; text-transform: uppercase;\">CPU Load</div>\n",
+        "        <div style=\"font-size: 20px; font-weight: 700; color: #10b981; margin-top: 4px;\">12.4%</div>\n",
+        "      </div>\n",
+        "      <div style=\"background: #1e293b; padding: 12px; border-radius: 8px; border: 1px solid #475569;\">\n",
+        "        <div style=\"color: #64748b; font-size: 11px; text-transform: uppercase;\">Memory</div>\n",
+        "        <div style=\"font-size: 20px; font-weight: 700; color: #3b82f6; margin-top: 4px;\">256MB</div>\n",
+        "      </div>\n",
+        "    </div>\n",
+        "    <div style=\"font-size: 12px; color: #64748b; border-top: 1px solid #334155; padding-top: 10px;\">\n",
+        "      Status: Active | Uptime: 45m\n",
+        "    </div>\n",
+        "  </div>\n",
+        "</Iframe>\n\n",
+        "Wait, what about ",
+        "an interactive calendar ",
+        "component? Let's stream one:\n",
+        "<DatePickerCalendar id=\"stream-calendar\" />\n\n",
+        "Feel free to select a date directly inside the streamed calendar above! It works instantly.\n\n",
         "And another tag at the end: <Tag label=\"Stream Finished!\" variant=\"success\" />\n"
     ]
 
@@ -136,7 +179,7 @@ async def stream_markdown_with_tags(ctx: Context):
         })
 
         # Delay to simulate network / generation latency
-        await asyncio.sleep(0.2)
+        await asyncio.sleep(0.5)
 
     await ctx.show_toast("Streaming complete!", variant="success")
 
@@ -185,6 +228,9 @@ def index(ctx: Context):
             children=children
         )
 
+    def make_iframe(content: str = "", height: str = "200px"):
+        return Iframe(srcdoc=content, height=height)
+
     # Dictionary of custom tags mapped to their Pydantic-validated constructors/factories
     custom_tags = {
         "Tag": make_tag,
@@ -192,6 +238,7 @@ def index(ctx: Context):
         "ProgressBar": make_progress,
         "DatePickerCalendar": make_calendar,
         "ButtonRow": make_button_row,
+        "Iframe": make_iframe,
     }
 
     # Markdown template containing custom tags
@@ -252,7 +299,19 @@ Group multiple interactive elements horizontally using a container tag:
 
 ---
 
-### 6. Code Blocks & Syntax Highlighting
+### 6. Iframe Component (`<Iframe>...</Iframe>`)
+Embed raw HTML that gets rendered in an isolated iframe:
+
+<Iframe height="150px">
+  <div style="padding: 15px; background-color: #f3f4f6; border-left: 4px solid #3b82f6; font-family: system-ui;">
+    <h4 style="margin: 0; color: #1e3a8a;">Embedded Iframe Content</h4>
+    <p style="margin: 5px 0 0 0; color: #374151; font-size: 14px;">This content is rendered inside an iframe using custom HTML tags in Markdown.</p>
+  </div>
+</Iframe>
+
+---
+
+### 7. Code Blocks & Syntax Highlighting
 Here are code blocks rendered in different programming languages:
 
 **Python:**

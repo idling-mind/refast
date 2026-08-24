@@ -90,6 +90,11 @@ export function ComponentRenderer({ tree, onUpdate, ref, ...rest }: ComponentRen
     return null;
   }
 
+  // If it's a valid React element, render it directly
+  if (React.isValidElement(tree)) {
+    return tree as any;
+  }
+
   // If it's a string, render as text immediately without hitting any object-specific hooks
   if (typeof tree === 'string') {
     return <>{tree}</>;
@@ -219,6 +224,9 @@ function ComponentObjectRenderer({ tree, onUpdate, ref, ...rest }: ComponentRend
     return children
       .filter((child: any) => child != null && child !== 'None')
       .map((child: any, index: number) => {
+        if (React.isValidElement(child)) {
+          return child;
+        }
         if (typeof child === 'string') return child;
 
         // Recharts requires direct elements, not wrapped by ComponentRenderer/Suspense

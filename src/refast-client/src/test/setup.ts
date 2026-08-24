@@ -24,6 +24,44 @@ vi.mock('react-markdown', () => {
           React.createElement(ImgComp, { src, alt })
         );
       }
+
+      // Check for HTML-like tag matching to support components mapping in mock
+      if (components) {
+        for (const tag of Object.keys(components)) {
+          const tagRegex = new RegExp(`<(${tag})(?:\\s+([^>]*))?>(.*?)</\\1>|<(${tag})(?:\\s+([^>]*))?\\s*/>|<(${tag})(?:\\s+([^>]*))?\\s*>`, 'i');
+          const match = tagRegex.exec(children);
+          if (match) {
+            const tagName = match[1] || match[4] || match[6];
+            const attrsStr = match[2] || match[5] || match[7] || '';
+            const innerText = match[3] || '';
+            const isUnclosed = !!match[6];
+
+            const tagCompName = Object.keys(components).find(k => k.toLowerCase() === tagName.toLowerCase());
+            if (tagCompName) {
+              const TagComp = components[tagCompName];
+              
+              const props: Record<string, any> = {};
+              const attrRegex = /([a-zA-Z0-9_-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+              let attrMatch;
+              while ((attrMatch = attrRegex.exec(attrsStr)) !== null) {
+                const name = attrMatch[1];
+                let val: any = attrMatch[2] || attrMatch[3] || attrMatch[4];
+                if (val === undefined) val = true;
+                props[name] = val;
+              }
+
+              if (isUnclosed) {
+                props['data-building'] = 'true';
+              }
+
+              return React.createElement('div', { 'data-testid': 'mocked-react-markdown' },
+                React.createElement(TagComp, props, innerText || children.substring(match.index + match[0].length))
+              );
+            }
+          }
+        }
+      }
+
       return React.createElement('div', { 'data-testid': 'mocked-react-markdown' }, children);
     }
   };

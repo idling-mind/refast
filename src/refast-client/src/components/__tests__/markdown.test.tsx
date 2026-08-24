@@ -43,5 +43,35 @@ describe('Markdown Component', () => {
     const button = await screen.findByRole('button', { name: /Test Button/i });
     expect(button).toBeInTheDocument();
   });
+
+  it('renders a building indicator for unclosed custom component tags during streaming', async () => {
+    const markdownContent = 'Streaming a button: <Button>Click me';
+    render(
+      <EventManagerProvider websocket={null}>
+        <Markdown content={markdownContent} />
+      </EventManagerProvider>
+    );
+
+    const indicator = await screen.findByText(/Building/i);
+    expect(indicator).toBeInTheDocument();
+    expect(indicator).toHaveTextContent('Building Button...');
+    
+    const streamingText = screen.getByText('Click me');
+    expect(streamingText).toBeInTheDocument();
+  });
+
+  it('renders the actual component once the custom tag is closed', async () => {
+    const markdownContent = 'Finished streaming: <Button>Fully Built Button</Button>';
+    render(
+      <EventManagerProvider websocket={null}>
+        <Markdown content={markdownContent} />
+      </EventManagerProvider>
+    );
+
+    const button = await screen.findByRole('button', { name: /Fully Built Button/i });
+    expect(button).toBeInTheDocument();
+    
+    expect(screen.queryByText(/Building Button.../i)).not.toBeInTheDocument();
+  });
 });
 

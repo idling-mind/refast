@@ -106,8 +106,10 @@ class TestContainer:
     def test_container_with_on_click(self):
         """Test Container with on_click callback."""
         ctx = Context()
+
         def click_handler():
             pass
+
         cb = ctx.callback(click_handler)
         container = Container(on_click=cb)
         rendered = container.render()
@@ -140,8 +142,10 @@ class TestText:
     def test_text_with_on_click(self):
         """Test Text with on_click callback."""
         ctx = Context()
+
         def click_handler():
             pass
+
         cb = ctx.callback(click_handler)
         text = Text("Hello", on_click=cb)
         rendered = text.render()

@@ -233,4 +233,3 @@ class TestFileUploaderCallbacks:
     def test_custom_icon(self):
         fu = FileUploader(icon="paperclip")
         assert fu.render()["props"]["icon"] == "paperclip"
-

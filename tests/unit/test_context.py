@@ -1230,6 +1230,7 @@ class TestContextEventModifiers:
 
     def test_callback_event_modifiers(self):
         ctx = Context()
+
         def handler():
             pass
 
@@ -1315,4 +1316,3 @@ class TestContextEventModifiers:
         serialized = cb2.serialize()
         assert serialized["stopPropagation"] is True
         assert serialized["preventDefault"] is True
-

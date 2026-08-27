@@ -384,4 +384,3 @@ class TestIframe:
         assert rendered["props"]["loading"] == "eager"
         assert rendered["props"]["width"] == "100%"
         assert rendered["props"]["height"] == 600
-

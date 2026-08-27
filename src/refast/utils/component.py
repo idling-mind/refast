@@ -82,4 +82,3 @@ def find_components(root: Component, target_ids: set[str]) -> dict[str, Componen
 
     traverse(root)
     return found
-

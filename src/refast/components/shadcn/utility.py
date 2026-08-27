@@ -1366,4 +1366,3 @@ class Iframe(Component):
             },
             "children": [],
         }
-

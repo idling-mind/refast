@@ -9,8 +9,8 @@ from refast.theme.presets import (
     bubblegum_theme,
     caffine_theme,
     catppuccin_theme,
-    claymorphism_theme,
     claude_theme,
+    claymorphism_theme,
     default_theme,
     ocean_breeze_theme,
     twitter_theme,
@@ -343,7 +343,13 @@ class TestPresets:
         """Preset to_dict should be JSON-serialisable."""
         import json
 
-        for preset in [default_theme, amber_minimal_theme, amethyst_haze_theme, claymorphism_theme, claude_theme]:
+        for preset in [
+            default_theme,
+            amber_minimal_theme,
+            amethyst_haze_theme,
+            claymorphism_theme,
+            claude_theme,
+        ]:
             d = preset.to_dict()
             s = json.dumps(d)
             assert isinstance(s, str)

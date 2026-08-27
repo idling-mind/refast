@@ -600,7 +600,9 @@ claymorphism_theme = Theme(
         shadow="2px 2px 10px 4px hsl(240 4% 60% / 0.18), 2px 1px 2px 3px hsl(240 4% 60% / 0.18)",
         shadow_md="2px 2px 10px 4px hsl(240 4% 60% / 0.18), 2px 2px 4px 3px hsl(240 4% 60% / 0.18)",
         shadow_lg="2px 2px 10px 4px hsl(240 4% 60% / 0.18), 2px 4px 6px 3px hsl(240 4% 60% / 0.18)",
-        shadow_xl="2px 2px 10px 4px hsl(240 4% 60% / 0.18), 2px 8px 10px 3px hsl(240 4% 60% / 0.18)",
+        shadow_xl=(
+            "2px 2px 10px 4px hsl(240 4% 60% / 0.18), 2px 8px 10px 3px hsl(240 4% 60% / 0.18)"
+        ),
         shadow_2xl="2px 2px 10px 4px hsl(240 4% 60% / 0.45)",
         tracking_normal="0em",
         spacing="0.25rem",

@@ -244,4 +244,3 @@ class TestContextRefresh:
         assert len(found) == 1
         assert "child-1" in found
         assert called_traversals == ["parent"]  # only parent yielded its children
-

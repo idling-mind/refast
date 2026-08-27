@@ -9,6 +9,8 @@ from refast.theme.presets import (
     bubblegum_theme,
     caffine_theme,
     catppuccin_theme,
+    claymorphism_theme,
+    claude_theme,
     default_theme,
     ocean_breeze_theme,
     twitter_theme,
@@ -292,6 +294,8 @@ class TestPresets:
             bubblegum_theme,
             caffine_theme,
             catppuccin_theme,
+            claymorphism_theme,
+            claude_theme,
             ocean_breeze_theme,
             twitter_theme,
         ],
@@ -301,6 +305,8 @@ class TestPresets:
             "bubblegum",
             "caffine",
             "catppuccin",
+            "claymorphism",
+            "claude",
             "ocean_breeze",
             "twitter",
         ],
@@ -317,11 +323,27 @@ class TestPresets:
         assert "--primary" in css
         assert "--ring" in css
 
+    def test_claymorphism_theme_overrides(self):
+        """Claymorphism theme should output custom shadow and font variables."""
+        css = claymorphism_theme.to_css_variables()
+        assert "--shadow-2xs" in css
+        assert "--font-sans" in css
+        assert "--spacing" in css
+        assert "--radius" in css
+
+    def test_claude_theme_overrides(self):
+        """Claude theme should output custom shadow and font variables."""
+        css = claude_theme.to_css_variables()
+        assert "--shadow-2xs" in css
+        assert "--font-sans" in css
+        assert "--spacing" in css
+        assert "--radius" in css
+
     def test_preset_to_dict_roundtrip(self):
         """Preset to_dict should be JSON-serialisable."""
         import json
 
-        for preset in [default_theme, amber_minimal_theme, amethyst_haze_theme]:
+        for preset in [default_theme, amber_minimal_theme, amethyst_haze_theme, claymorphism_theme, claude_theme]:
             d = preset.to_dict()
             s = json.dumps(d)
             assert isinstance(s, str)

@@ -89,7 +89,10 @@ class ThemeColors(BaseModel):
     sidebar_border: str | None = Field(None, alias="sidebar-border")
     sidebar_ring: str | None = Field(None, alias="sidebar-ring")
 
-    model_config = {"populate_by_name": True}
+    model_config = {
+        "populate_by_name": True,
+        "extra": "allow",
+    }
 
     def to_css_vars(self) -> dict[str, str]:
         """
@@ -108,6 +111,15 @@ class ThemeColors(BaseModel):
             # Use the alias (with dashes) if available, otherwise convert underscores
             css_name = field_info.alias if field_info.alias else field_name.replace("_", "-")
             result[f"--{css_name}"] = value
+
+        # Include any extra custom attributes passed to the model
+        if self.model_extra:
+            for extra_name, extra_val in self.model_extra.items():
+                if extra_val is None:
+                    continue
+                css_name = extra_name.replace("_", "-")
+                result[f"--{css_name}"] = str(extra_val)
+
         return result
 
 

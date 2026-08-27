@@ -1543,7 +1543,7 @@ from refast import RefastApp
 app = RefastApp()
 ```
 """,
-                                                                        allow_latex=True,
+                                                                        allow_html=True,
                                                                         class_name="prose-sm",
                                                                     ),
                                                                 ],

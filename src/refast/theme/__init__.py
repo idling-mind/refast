@@ -7,6 +7,8 @@ from refast.theme.presets import (
     bubblegum_theme,
     caffine_theme,
     catppuccin_theme,
+    claymorphism_theme,
+    claude_theme,
     default_theme,
     ocean_breeze_theme,
     twitter_theme,
@@ -26,4 +28,6 @@ __all__ = [
     "catppuccin_theme",
     "twitter_theme",
     "ocean_breeze_theme",
+    "claymorphism_theme",
+    "claude_theme",
 ]

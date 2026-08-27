@@ -466,18 +466,18 @@ export function Code({
     return (
       <div
         id={id}
-        className={cn('relative group mb-4 mt-6 rounded-lg border', className)}
+        className={cn('relative group mb-4 mt-6', className)}
         style={style}
         data-refast-id={dataRefastId}
         data-language={language}
       >
-        <div className="overflow-x-auto">
+        <div className="overflow-auto">
           <SyntaxHighlighter
             language={language || 'text'}
             style={currentStyle}
             customStyle={{
               margin: 0,
-              borderRadius: '0.5rem',
+              borderRadius: '0',
               fontSize: '0.875rem',
             }}
             showLineNumbers={showLineNumbers}
@@ -494,19 +494,19 @@ export function Code({
   return (
     <div
       id={id}
-      className={cn('relative group mb-4 mt-6 rounded-lg border', className)}
+      className={cn('relative group mb-4 mt-6', className)}
       data-refast-id={dataRefastId}
       data-language={language}
       style={style}
     >
-      <div className="overflow-x-auto">
+      <div className="overflow-auto">
         <pre
           className={cn(
             'py-4',
             theme === 'dark' ? 'bg-zinc-950 text-white' : 'bg-zinc-100 text-zinc-900',
           )}
         >
-          <code className="relative rounded bg-transparent px-4 py-[0.2rem] font-mono text-sm text-inherit">
+          <code className="relative bg-transparent px-4 py-[0.2rem] font-mono text-sm text-inherit">
             {codeString}
           </code>
         </pre>
@@ -957,7 +957,7 @@ export function Markdown({
         if (SyntaxHighlighter && currentHighlightStyle) {
           return (
             <div className="relative group">
-              <div className="overflow-x-auto">
+              <div className="overflow-auto">
                 <SyntaxHighlighter
                   language={language}
                   style={currentHighlightStyle}
@@ -976,7 +976,7 @@ export function Markdown({
           );
         }
         return (
-          <code className="relative rounded bg-transparent font-mono text-sm">
+          <code className="relative bg-transparent font-mono text-sm">
             {children}
           </code>
         );
@@ -986,14 +986,14 @@ export function Markdown({
         const currentHighlightStyle = highlightStyles ? highlightStyles[theme] : null;
         if (SyntaxHighlighter && currentHighlightStyle) {
           return (
-            <div className="mb-4 mt-6 rounded-lg border overflow-hidden">
+            <div className="mb-4 mt-6">
               {children}
             </div>
           );
         }
         return (
           <pre className={cn(
-            "mb-4 mt-6 overflow-x-auto rounded-lg border py-4 px-4",
+            "mb-4 mt-6 overflow-auto py-4 px-4",
             theme === 'dark' ? 'bg-zinc-950 text-white' : 'bg-zinc-100 text-zinc-900'
           )}>
             {children}

@@ -43,6 +43,11 @@ from refast.security.csrf import (  # noqa: F401
     csrf_protect,
 )
 from refast.security.middleware import SecurityMiddleware  # noqa: F401
+from refast.security.origin import (  # noqa: F401
+    normalize_host,
+    normalize_origin,
+    validate_websocket_origin,
+)
 from refast.security.rate_limit import (  # noqa: F401
     RateLimitConfig,
     RateLimitEntry,
@@ -73,4 +78,8 @@ __all__ = [
     "ContentSecurityPolicy",
     # Middleware
     "SecurityMiddleware",
+    # Origin validation
+    "validate_websocket_origin",
+    "normalize_origin",
+    "normalize_host",
 ]

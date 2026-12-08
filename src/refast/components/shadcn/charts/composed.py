@@ -2,11 +2,12 @@
 
 from typing import Any, Literal
 
-from refast.components.base import ChildrenType, Component, serialize_action
+from refast.components.base import ChildrenType
+from refast.components.shadcn.charts.base import ChartComponent
 from refast.context import Callback
 
 
-class ComposedChart(Component):
+class ComposedChart(ChartComponent):
     """
     Composed chart component for combining Bar, Line, and Area.
 
@@ -81,26 +82,20 @@ class ComposedChart(Component):
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
-        props: dict[str, Any] = {
-            "data": self.data,
-            "margin": self.margin,
-            "layout": self.layout,
-            "bar_category_gap": self.bar_category_gap,
-            "bar_gap": self.bar_gap,
-            "bar_size": self.bar_size,
-            "syncId": self.sync_id,
-            "syncMethod": self.sync_method,
-            "on_click": serialize_action(self.on_click),
-            "on_mouse_enter": serialize_action(self.on_mouse_enter),
-            "on_mouse_leave": serialize_action(self.on_mouse_leave),
-            "on_mouse_move": serialize_action(self.on_mouse_move),
-            **self._serialize_extra_props(),
-        }
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-            "children": self._render_children(),
-        }
+        return self._render_chart(
+            {
+                "data": self.data,
+                "margin": self.margin,
+                "layout": self.layout,
+                "bar_category_gap": self.bar_category_gap,
+                "bar_gap": self.bar_gap,
+                "bar_size": self.bar_size,
+                "syncId": self.sync_id,
+                "syncMethod": self.sync_method,
+                "on_click": self.on_click,
+                "on_mouse_enter": self.on_mouse_enter,
+                "on_mouse_leave": self.on_mouse_leave,
+                "on_mouse_move": self.on_mouse_move,
+            },
+            include_children=True,
+        )

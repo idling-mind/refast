@@ -17,7 +17,6 @@ interface FormProps {
   id?: string;
   className?: string;
   /** Callback fired when the form is submitted. Receives all named field values. */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   onSubmit?: (data: Record<string, any>) => void;
   children?: React.ReactNode;
   'data-refast-id'?: string;

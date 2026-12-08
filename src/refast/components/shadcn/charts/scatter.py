@@ -2,12 +2,12 @@
 
 from typing import Any, Literal
 
-from refast.components.base import ChildrenType, Component, serialize_action
-from refast.components.shadcn.charts.base import SeriesMixin
+from refast.components.base import ChildrenType
+from refast.components.shadcn.charts.base import ChartComponent, SeriesMixin
 from refast.context import Callback
 
 
-class ScatterChart(Component):
+class ScatterChart(ChartComponent):
     """
     Scatter chart component for 2D/3D scatter plots.
 
@@ -73,29 +73,23 @@ class ScatterChart(Component):
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
-        props: dict[str, Any] = {
-            "data": self.data,
-            "margin": self.margin,
-            "layout": self.layout,
-            "syncId": self.sync_id,
-            "syncMethod": self.sync_method,
-            "on_click": serialize_action(self.on_click),
-            "on_mouse_enter": serialize_action(self.on_mouse_enter),
-            "on_mouse_leave": serialize_action(self.on_mouse_leave),
-            "on_mouse_move": serialize_action(self.on_mouse_move),
-            **self._serialize_extra_props(),
-        }
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-            "children": self._render_children(),
-        }
+        return self._render_chart(
+            {
+                "data": self.data,
+                "margin": self.margin,
+                "layout": self.layout,
+                "syncId": self.sync_id,
+                "syncMethod": self.sync_method,
+                "on_click": self.on_click,
+                "on_mouse_enter": self.on_mouse_enter,
+                "on_mouse_leave": self.on_mouse_leave,
+                "on_mouse_move": self.on_mouse_move,
+            },
+            include_children=True,
+        )
 
 
-class Scatter(SeriesMixin, Component):
+class Scatter(SeriesMixin, ChartComponent):
     """
     Scatter component for ScatterChart.
 
@@ -203,38 +197,33 @@ class Scatter(SeriesMixin, Component):
         data_with_fill = (
             [{**item, "fill": self.fill} for item in self.data] if self.data is not None else None
         )
-        props: dict[str, Any] = {
-            "data": data_with_fill,
-            "data_key": self.data_key,
-            "x_axis_id": self.x_axis_id,
-            "y_axis_id": self.y_axis_id,
-            "zAxisId": self.z_axis_id,
-            "line": self.line,
-            "lineType": self.line_type,
-            "lineJointType": self.line_joint_type,
-            "shape": self.shape,
-            "activeShape": self.active_shape,
-            "legend_type": self.legend_type,
-            "name": self.name,
-            "fill": self.fill,
-            "label": self.scatter_label,
-            "isAnimationActive": self.is_animation_active,
-            "animationBegin": self.animation_begin,
-            "animation_duration": self.animation_duration,
-            "animationEasing": self.animation_easing,
-            "hide": self.hide,
-            **self._serialize_extra_props(),
-        }
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-        }
+        return self._render_chart(
+            {
+                "data": data_with_fill,
+                "data_key": self.data_key,
+                "x_axis_id": self.x_axis_id,
+                "y_axis_id": self.y_axis_id,
+                "zAxisId": self.z_axis_id,
+                "line": self.line,
+                "lineType": self.line_type,
+                "lineJointType": self.line_joint_type,
+                "shape": self.shape,
+                "activeShape": self.active_shape,
+                "legend_type": self.legend_type,
+                "name": self.name,
+                "fill": self.fill,
+                "label": self.scatter_label,
+                "isAnimationActive": self.is_animation_active,
+                "animationBegin": self.animation_begin,
+                "animation_duration": self.animation_duration,
+                "animationEasing": self.animation_easing,
+                "hide": self.hide,
+            },
+            include_children=False,
+        )
 
 
-class ZAxis(Component):
+class ZAxis(ChartComponent):
     """
     Z-axis component for ScatterChart (controls point size).
 
@@ -284,21 +273,16 @@ class ZAxis(Component):
         self.domain = domain
 
     def render(self) -> dict[str, Any]:
-        props: dict[str, Any] = {
-            "zAxisId": self.z_axis_id,
-            "data_key": self.data_key,
-            "type": self.type,
-            "name": self.name,
-            "unit": self.unit,
-            "range": self.range,
-            "scale": self.scale,
-            "domain": self.domain,
-            **self._serialize_extra_props(),
-        }
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-        }
+        return self._render_chart(
+            {
+                "zAxisId": self.z_axis_id,
+                "data_key": self.data_key,
+                "type": self.type,
+                "name": self.name,
+                "unit": self.unit,
+                "range": self.range,
+                "scale": self.scale,
+                "domain": self.domain,
+            },
+            include_children=False,
+        )

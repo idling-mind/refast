@@ -257,7 +257,6 @@ export function KeyboardShortcut({
     return () => {
       unregisterComponent(componentId);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [componentId, enabled, priority, bubble, preventDefault, allowInInputs, shortcutsKey]);
 
   return null;

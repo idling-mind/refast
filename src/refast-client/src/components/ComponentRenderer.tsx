@@ -186,11 +186,66 @@ function LazyFallback() {
   );
 }
 
+/**
+ * Merge a rendered component's own props with forwarded parent props
+ * (e.g., from Radix `asChild` triggers like Tooltip, Dialog, Popover,
+ * DropdownMenu) by composing shared `on*` event handlers, `className`,
+ * and `style` while preserving the child's own `id`.
+ */
+export function mergeComponentProps(
+  componentProps: Record<string, unknown>,
+  forwardedProps: Record<string, unknown>,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...componentProps, ...forwardedProps };
+
+  for (const key of Object.keys(forwardedProps)) {
+    const compVal = componentProps[key];
+    const forwardedVal = forwardedProps[key];
+    if (
+      key.length > 2 &&
+      key.startsWith('on') &&
+      key[2] >= 'A' &&
+      key[2] <= 'Z' &&
+      typeof compVal === 'function' &&
+      typeof forwardedVal === 'function'
+    ) {
+      merged[key] = (...args: unknown[]) => {
+        (compVal as (...a: unknown[]) => unknown)(...args);
+        (forwardedVal as (...a: unknown[]) => unknown)(...args);
+      };
+    }
+  }
+
+  if (componentProps.id !== undefined) {
+    merged.id = componentProps.id;
+  }
+
+  if (
+    typeof componentProps.className === 'string' &&
+    typeof forwardedProps.className === 'string'
+  ) {
+    merged.className = `${componentProps.className} ${forwardedProps.className}`;
+  }
+
+  if (
+    componentProps.style &&
+    typeof componentProps.style === 'object' &&
+    forwardedProps.style &&
+    typeof forwardedProps.style === 'object'
+  ) {
+    merged.style = {
+      ...(componentProps.style as Record<string, unknown>),
+      ...(forwardedProps.style as Record<string, unknown>),
+    };
+  }
+
+  return merged;
+}
+
 interface ComponentRendererProps {
   tree: ComponentTree | string;
   onUpdate?: (id: string, component: ComponentTree) => void;
   ref?: React.Ref<HTMLElement>;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   [key: string]: any;
 }
 
@@ -397,6 +452,11 @@ function ComponentObjectRenderer({
   // Handle parentStyle for wrapper div
   const { parentStyle, ...componentProps } = processedProps;
 
+  // Merge componentProps with forwarded `rest` props (e.g., from Radix `asChild`
+  // triggers like Tooltip, Dialog, Popover, DropdownMenu) by composing shared
+  // event handlers, className, and style instead of letting `rest` clobber them.
+  const mergedProps = mergeComponentProps(componentProps, rest);
+
   // Determine if the component is lazy (needs Suspense boundary)
   const needsSuspense = componentRegistry.isLazy(type);
 
@@ -405,11 +465,11 @@ function ComponentObjectRenderer({
   const shouldPassRef = !isChart;
 
   const componentElement = shouldPassRef ? (
-    <Component {...componentProps} {...rest} data-refast-id={id} ref={ref}>
+    <Component {...mergedProps} data-refast-id={id} ref={ref}>
       {renderedChildren}
     </Component>
   ) : (
-    <Component {...componentProps} {...rest} data-refast-id={id}>
+    <Component {...mergedProps} data-refast-id={id}>
       {renderedChildren}
     </Component>
   );

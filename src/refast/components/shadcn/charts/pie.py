@@ -2,11 +2,12 @@
 
 from typing import Any, Literal
 
-from refast.components.base import ChildrenType, Component, serialize_action
+from refast.components.base import ChildrenType
+from refast.components.shadcn.charts.base import ChartComponent
 from refast.context import Callback
 
 
-class PieChart(Component):
+class PieChart(ChartComponent):
     """
     Pie chart component.
 
@@ -54,24 +55,18 @@ class PieChart(Component):
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
-        props: dict[str, Any] = {
-            "margin": self.margin,
-            "on_click": serialize_action(self.on_click),
-            "on_mouse_enter": serialize_action(self.on_mouse_enter),
-            "on_mouse_leave": serialize_action(self.on_mouse_leave),
-            **self._serialize_extra_props(),
-        }
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-            "children": self._render_children(),
-        }
+        return self._render_chart(
+            {
+                "margin": self.margin,
+                "on_click": self.on_click,
+                "on_mouse_enter": self.on_mouse_enter,
+                "on_mouse_leave": self.on_mouse_leave,
+            },
+            include_children=True,
+        )
 
 
-class Pie(Component):
+class Pie(ChartComponent):
     """
     Pie component for PieChart.
 
@@ -174,45 +169,39 @@ class Pie(Component):
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
-        props: dict[str, Any] = {
-            "data": self.data,
-            "data_key": self.data_key,
-            "name_key": self.name_key,
-            "cx": self.cx,
-            "cy": self.cy,
-            "inner_radius": self.inner_radius,
-            "outer_radius": self.outer_radius,
-            # When label_key is set, emit a field-getter sentinel that
-            # propTransformer converts into (entry) => entry[key] — a
-            # proper Recharts label function.  Otherwise pass label as-is.
-            "label": {"$field_getter": self.label_key} if self.label_key else self.label,
-            "start_angle": self.start_angle,
-            "end_angle": self.end_angle,
-            "paddingAngle": self.padding_angle,
-            "cornerRadius": self.corner_radius,
-            "minAngle": self.min_angle,
-            "labelLine": self.label_line,
-            "legend_type": self.legend_type,
-            "activeShape": self.active_shape,
-            "inactiveShape": self.inactive_shape,
-            "isAnimationActive": self.is_animation_active,
-            "animationBegin": self.animation_begin,
-            "animation_duration": self.animation_duration,
-            "animationEasing": self.animation_easing,
-            "hide": self.hide,
-            **self._serialize_extra_props(),
-        }
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-            "children": self._render_children(),
-        }
+        return self._render_chart(
+            {
+                "data": self.data,
+                "data_key": self.data_key,
+                "name_key": self.name_key,
+                "cx": self.cx,
+                "cy": self.cy,
+                "inner_radius": self.inner_radius,
+                "outer_radius": self.outer_radius,
+                # When label_key is set, emit a field-getter sentinel that
+                # propTransformer converts into (entry) => entry[key] — a
+                # proper Recharts label function.  Otherwise pass label as-is.
+                "label": {"$field_getter": self.label_key} if self.label_key else self.label,
+                "start_angle": self.start_angle,
+                "end_angle": self.end_angle,
+                "paddingAngle": self.padding_angle,
+                "cornerRadius": self.corner_radius,
+                "minAngle": self.min_angle,
+                "labelLine": self.label_line,
+                "legend_type": self.legend_type,
+                "activeShape": self.active_shape,
+                "inactiveShape": self.inactive_shape,
+                "isAnimationActive": self.is_animation_active,
+                "animationBegin": self.animation_begin,
+                "animation_duration": self.animation_duration,
+                "animationEasing": self.animation_easing,
+                "hide": self.hide,
+            },
+            include_children=True,
+        )
 
 
-class PieLabel(Component):
+class PieLabel(ChartComponent):
     """Label configuration component for Pie."""
 
     component_type: str = "PieLabel"
@@ -234,17 +223,10 @@ class PieLabel(Component):
         )
 
     def render(self) -> dict[str, Any]:
-        props = self._serialize_extra_props()
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-        }
+        return self._render_chart(include_children=False)
 
 
-class Sector(Component):
+class Sector(ChartComponent):
     """Sector component for custom active shape."""
 
     component_type: str = "Sector"
@@ -266,11 +248,4 @@ class Sector(Component):
         )
 
     def render(self) -> dict[str, Any]:
-        props = self._serialize_extra_props()
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-        }
+        return self._render_chart(include_children=False)

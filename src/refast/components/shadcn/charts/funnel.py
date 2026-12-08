@@ -2,11 +2,12 @@
 
 from typing import Any, Literal
 
-from refast.components.base import ChildrenType, Component, serialize_action
+from refast.components.base import ChildrenType
+from refast.components.shadcn.charts.base import ChartComponent
 from refast.context import Callback
 
 
-class FunnelChart(Component):
+class FunnelChart(ChartComponent):
     """
     Funnel chart component.
 
@@ -54,24 +55,18 @@ class FunnelChart(Component):
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
-        props: dict[str, Any] = {
-            "margin": self.margin,
-            "on_click": serialize_action(self.on_click),
-            "on_mouse_enter": serialize_action(self.on_mouse_enter),
-            "on_mouse_leave": serialize_action(self.on_mouse_leave),
-            **self._serialize_extra_props(),
-        }
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-            "children": self._render_children(),
-        }
+        return self._render_chart(
+            {
+                "margin": self.margin,
+                "on_click": self.on_click,
+                "on_mouse_enter": self.on_mouse_enter,
+                "on_mouse_leave": self.on_mouse_leave,
+            },
+            include_children=True,
+        )
 
 
-class Funnel(Component):
+class Funnel(ChartComponent):
     """
     Funnel component for FunnelChart.
 
@@ -145,27 +140,21 @@ class Funnel(Component):
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
-        props: dict[str, Any] = {
-            "data": self.data,
-            "data_key": self.data_key,
-            "name_key": self.name_key,
-            "activeShape": self.active_shape,
-            "label": self.label,
-            "legend_type": self.legend_type,
-            "lastShapeType": self.last_shape_type,
-            "reversed": self.reversed,
-            "isAnimationActive": self.is_animation_active,
-            "animationBegin": self.animation_begin,
-            "animation_duration": self.animation_duration,
-            "animationEasing": self.animation_easing,
-            "hide": self.hide,
-            **self._serialize_extra_props(),
-        }
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-            "children": self._render_children(),
-        }
+        return self._render_chart(
+            {
+                "data": self.data,
+                "data_key": self.data_key,
+                "name_key": self.name_key,
+                "activeShape": self.active_shape,
+                "label": self.label,
+                "legend_type": self.legend_type,
+                "lastShapeType": self.last_shape_type,
+                "reversed": self.reversed,
+                "isAnimationActive": self.is_animation_active,
+                "animationBegin": self.animation_begin,
+                "animation_duration": self.animation_duration,
+                "animationEasing": self.animation_easing,
+                "hide": self.hide,
+            },
+            include_children=True,
+        )

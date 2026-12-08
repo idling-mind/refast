@@ -949,11 +949,14 @@ export function Tooltip({
 }: TooltipProps): React.ReactElement<any> {
   // Ensure trigger is a single element for Radix's asChild and attach data-refast-id (preserving child's existing id)
   const singleChild = React.Children.count(children) === 1 ? React.Children.toArray(children)[0] : null;
+  const childProps = React.isValidElement(singleChild)
+    ? (singleChild.props as Record<string, unknown> | undefined)
+    : undefined;
+  const childTree = childProps?.tree as { id?: string } | undefined;
+  const hasExistingChildId = childProps?.id !== undefined || childTree?.id !== undefined;
   const trigger = React.isValidElement(singleChild)
     ? React.cloneElement(singleChild as React.ReactElement<any>, {
-        ...(id !== undefined && (singleChild.props as Record<string, unknown>)?.id === undefined
-          ? { id }
-          : {}),
+        ...(id !== undefined && !hasExistingChildId ? { id } : {}),
         ...(dataRefastId !== undefined ? { 'data-refast-id': dataRefastId } : {}),
       })
     : <span id={id} data-refast-id={dataRefastId}>{children}</span>;
@@ -1075,7 +1078,6 @@ export function Tabs({
 
       // Handle ComponentRenderer children (wrapped)
       if ('tree' in props && typeof props.tree === 'object' && props.tree !== null) {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const treeProps = (props.tree as any).props || {};
         itemValue = treeProps.value;
         itemLabel = treeProps.label;
@@ -1224,7 +1226,6 @@ export function Tabs({
 
               // Handle ComponentRenderer children (wrapped)
               if ('tree' in props && typeof props.tree === 'object' && props.tree !== null) {
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
                 const treeProps = (props.tree as any).props || {};
                 itemValue = treeProps.value;
               } else {

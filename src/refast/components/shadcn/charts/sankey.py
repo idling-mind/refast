@@ -2,11 +2,11 @@
 
 from typing import Any
 
-from refast.components.base import Component, serialize_action
+from refast.components.shadcn.charts.base import ChartComponent
 from refast.context import Callback
 
 
-class Sankey(Component):
+class Sankey(ChartComponent):
     """
     Sankey diagram component for flow visualization.
 
@@ -105,29 +105,24 @@ class Sankey(Component):
         self.on_mouse_leave = on_mouse_leave
 
     def render(self) -> dict[str, Any]:
-        props: dict[str, Any] = {
-            "data": self.data,
-            "width": self.width,
-            "height": self.height,
-            "data_key": self.data_key,
-            "name_key": self.name_key,
-            "nodePadding": self.node_padding,
-            "nodeWidth": self.node_width,
-            "linkCurvature": self.link_curvature,
-            "iterations": self.iterations,
-            "node": self.node,
-            "link": self.link,
-            "margin": self.margin,
-            "sort": self.sort,
-            "on_click": serialize_action(self.on_click),
-            "on_mouse_enter": serialize_action(self.on_mouse_enter),
-            "on_mouse_leave": serialize_action(self.on_mouse_leave),
-            **self._serialize_extra_props(),
-        }
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-        }
+        return self._render_chart(
+            {
+                "data": self.data,
+                "width": self.width,
+                "height": self.height,
+                "data_key": self.data_key,
+                "name_key": self.name_key,
+                "nodePadding": self.node_padding,
+                "nodeWidth": self.node_width,
+                "linkCurvature": self.link_curvature,
+                "iterations": self.iterations,
+                "node": self.node,
+                "link": self.link,
+                "margin": self.margin,
+                "sort": self.sort,
+                "on_click": self.on_click,
+                "on_mouse_enter": self.on_mouse_enter,
+                "on_mouse_leave": self.on_mouse_leave,
+            },
+            include_children=False,
+        )

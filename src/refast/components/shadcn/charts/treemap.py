@@ -2,11 +2,12 @@
 
 from typing import Any, Literal
 
-from refast.components.base import ChildrenType, Component, serialize_action
+from refast.components.base import ChildrenType
+from refast.components.shadcn.charts.base import ChartComponent
 from refast.context import Callback
 
 
-class Treemap(Component):
+class Treemap(ChartComponent):
     """
     Treemap component for hierarchical data visualization.
 
@@ -94,31 +95,25 @@ class Treemap(Component):
         self.on_mouse_leave = on_mouse_leave
 
     def render(self) -> dict[str, Any]:
-        props: dict[str, Any] = {
-            "data": self.data,
-            "width": self.width,
-            "height": self.height,
-            "data_key": self.data_key,
-            "name_key": self.name_key,
-            "aspectRatio": self.aspect_ratio,
-            "type": self.type,
-            "fill": self.fill,
-            "stroke": self.stroke,
-            "colorPanel": self.color_panel,
-            "isAnimationActive": self.is_animation_active,
-            "animationBegin": self.animation_begin,
-            "animation_duration": self.animation_duration,
-            "animationEasing": self.animation_easing,
-            "on_click": serialize_action(self.on_click),
-            "on_mouse_enter": serialize_action(self.on_mouse_enter),
-            "on_mouse_leave": serialize_action(self.on_mouse_leave),
-            **self._serialize_extra_props(),
-        }
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-            "children": self._render_children(),
-        }
+        return self._render_chart(
+            {
+                "data": self.data,
+                "width": self.width,
+                "height": self.height,
+                "data_key": self.data_key,
+                "name_key": self.name_key,
+                "aspectRatio": self.aspect_ratio,
+                "type": self.type,
+                "fill": self.fill,
+                "stroke": self.stroke,
+                "colorPanel": self.color_panel,
+                "isAnimationActive": self.is_animation_active,
+                "animationBegin": self.animation_begin,
+                "animation_duration": self.animation_duration,
+                "animationEasing": self.animation_easing,
+                "on_click": self.on_click,
+                "on_mouse_enter": self.on_mouse_enter,
+                "on_mouse_leave": self.on_mouse_leave,
+            },
+            include_children=True,
+        )

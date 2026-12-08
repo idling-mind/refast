@@ -1008,7 +1008,7 @@ export function Drawer({
   onOpenChange,
   title,
   description,
-  shouldScaleBackground = true,
+  shouldScaleBackground: _shouldScaleBackground = true,
   className,
   style,
   children,

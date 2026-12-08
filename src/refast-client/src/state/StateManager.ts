@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { ComponentTree, ComponentUpdate, UpdateMessage, StateManagerState } from '../types';
 import { propStore } from './PropStore';
+import { sanitizeUrl } from '../utils';
 import { refastBus } from '../utils/eventBus';
 
 const FORBIDDEN_KEYS: ReadonlySet<string> = new Set([
@@ -34,39 +35,15 @@ export function sanitizeNavigationUrl(
   rawUrl: string | undefined,
   allowExternal: boolean
 ): string | null {
-  if (typeof rawUrl !== 'string') return null;
-
-  // Strip ASCII control characters (including tabs/newlines used to bypass scheme checks)
-  // eslint-disable-next-line no-control-regex
-  const trimmed = rawUrl.replace(/[\u0000-\u001F\u007F]/g, '').trim();
-  if (!trimmed) return null;
-
-  // Reject protocol-relative URLs when external destinations are disallowed
-  if (!allowExternal && trimmed.startsWith('//')) {
-    return null;
-  }
-
-  try {
-    const base =
-      typeof window !== 'undefined' && window.location?.origin
-        ? window.location.origin
-        : 'http://localhost';
-    const parsed = new URL(trimmed, base);
-
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return null;
-    }
-
-    if (!allowExternal && typeof window !== 'undefined' && window.location?.origin) {
-      if (parsed.origin !== window.location.origin) {
-        return null;
-      }
-    }
-
-    return trimmed;
-  } catch {
-    return null;
-  }
+  const safe = sanitizeUrl(rawUrl, {
+    allowExternal,
+    allowProtocolRelative: false,
+    allowMailto: false,
+    allowTel: false,
+    allowHash: true,
+    fallback: '',
+  });
+  return safe || null;
 }
 
 /**
@@ -520,9 +497,7 @@ export function useStateManager(initialTree?: ComponentTree) {
               close_button: message.close_button,
               invert: message.invert,
               icon: message.icon,
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
               action: message.action as any,
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
               cancel: message.cancel as any,
               id: message.id,
               component: message.component,

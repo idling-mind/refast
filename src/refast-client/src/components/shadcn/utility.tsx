@@ -1,6 +1,6 @@
 /**
  * Utility Components using Radix UI primitives
- * Separator, AspectRatio, ScrollArea, Collapsible, Carousel, Resizable, InputOTP
+ * Separator, AspectRatio, ScrollArea, Collapsible, Carousel, Resizable
  */
 
 import * as React from 'react';
@@ -12,7 +12,7 @@ import * as ResizablePrimitive from "react-resizable-panels";
 import type { ImperativePanelHandle } from "react-resizable-panels";
 import { GripVertical } from "lucide-react";
 import useEmblaCarousel from 'embla-carousel-react';
-import { cn, type ComponentSize, getIconSize } from '../../utils';
+import { cn, sanitizeUrl, type ComponentSize, getIconSize } from '../../utils';
 import type { BaseProps, ChildrenProp } from './types';
 
 // ============================================================================
@@ -632,217 +632,6 @@ export function ResizableHandle({
 }
 
 // ============================================================================
-// InputOTP
-// ============================================================================
-
-export interface InputOTPProps {
-  className?: string;
-  maxLength?: number;
-  value?: string;
-  onChange?: (value: string) => void;
-  disabled?: boolean;
-  pattern?: string;
-  autoFocus?: boolean;
-}
-
-function toOtpSlots(val: string | undefined, length: number): string[] {
-  const safeVal = typeof val === 'string' ? val.slice(0, length) : '';
-  const chars = safeVal.split('');
-  return chars.concat(Array(Math.max(0, length - chars.length)).fill(''));
-}
-
-export function InputOTP({
-  maxLength = 6,
-  value = '',
-  onChange,
-  disabled,
-  pattern = '^[0-9]+$',
-  autoFocus,
-  className,
-}: InputOTPProps) {
-  const safeMaxLength =
-    typeof maxLength === 'number' && Number.isFinite(maxLength)
-      ? Math.max(0, Math.floor(maxLength))
-      : 6;
-
-  const compiledPattern = React.useMemo(() => {
-    if (!pattern) return null;
-    try {
-      return new RegExp(pattern);
-    } catch {
-      return null;
-    }
-  }, [pattern]);
-
-  const inputRefs = React.useRef<(HTMLInputElement | null)[]>([]);
-  const [values, setValues] = React.useState<string[]>(() =>
-    toOtpSlots(value, safeMaxLength)
-  );
-
-  // Keep slots synchronized when controlled `value` or `maxLength` changes
-  React.useEffect(() => {
-    setValues(toOtpSlots(value, safeMaxLength));
-  }, [value, safeMaxLength]);
-
-  const handleChange = (index: number, newValue: string) => {
-    if (index < 0 || index >= safeMaxLength) return;
-    if (newValue && compiledPattern && !compiledPattern.test(newValue)) return;
-
-    const newValues = [...values];
-    newValues[index] = newValue.slice(-1);
-    setValues(newValues);
-
-    const combinedValue = newValues.join('').slice(0, safeMaxLength);
-    onChange?.(combinedValue);
-
-    // Move to next input
-    if (newValue && index < safeMaxLength - 1) {
-      inputRefs.current[index + 1]?.focus();
-    }
-  };
-
-  const handleKeyDown = (index: number, e: React.KeyboardEvent) => {
-    if (e.key === 'Backspace' && !values[index] && index > 0) {
-      inputRefs.current[index - 1]?.focus();
-    }
-    if (e.key === 'ArrowLeft' && index > 0) {
-      inputRefs.current[index - 1]?.focus();
-    }
-    if (e.key === 'ArrowRight' && index < safeMaxLength - 1) {
-      inputRefs.current[index + 1]?.focus();
-    }
-  };
-
-  const handlePaste = (e: React.ClipboardEvent) => {
-    e.preventDefault();
-    if (safeMaxLength === 0) return;
-    const pastedData = e.clipboardData.getData('text').slice(0, safeMaxLength);
-
-    if (!compiledPattern || compiledPattern.test(pastedData)) {
-      const newValues = toOtpSlots(pastedData, safeMaxLength);
-      setValues(newValues);
-      onChange?.(pastedData);
-      inputRefs.current[Math.min(pastedData.length, safeMaxLength - 1)]?.focus();
-    }
-  };
-
-  return (
-    <div
-      className={cn('flex items-center gap-2', className)}
-    >
-      {Array.from({ length: safeMaxLength }).map((_, index) => (
-        <React.Fragment key={index}>
-          <input
-            ref={el => {
-              (inputRefs.current[index] = el);
-            }}
-            type="text"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            disabled={disabled}
-            autoFocus={autoFocus && index === 0}
-            value={values[index] ?? ''}
-            onChange={(e) => handleChange(index, e.target.value)}
-            onKeyDown={(e) => handleKeyDown(index, e)}
-            onPaste={handlePaste}
-            className={cn(
-              'h-10 w-10 text-center text-sm font-medium',
-              'rounded-md border border-input bg-background',
-              'ring-offset-background transition-all',
-              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
-              'disabled:cursor-not-allowed disabled:opacity-50'
-            )}
-          />
-          {index === 2 && safeMaxLength > 3 && (
-            <div className="text-muted-foreground">-</div>
-          )}
-        </React.Fragment>
-      ))}
-    </div>
-  );
-}
-
-export interface InputOTPGroupProps extends BaseProps, ChildrenProp {}
-
-export function InputOTPGroup({
-  className,
-  children,
-  ...props
-}: InputOTPGroupProps) {
-  return (
-    <div className={cn('flex items-center', className)} {...props}>
-      {children}
-    </div>
-  );
-}
-
-export interface InputOTPSlotProps extends BaseProps {
-  index: number;
-  char?: string;
-  hasFakeCaret?: boolean;
-  isActive?: boolean;
-}
-
-export function InputOTPSlot({
-  index,
-  char,
-  hasFakeCaret,
-  isActive,
-  className,
-  ...props
-}: InputOTPSlotProps) {
-  return (
-    <div
-      className={cn(
-        'relative flex h-10 w-10 items-center justify-center',
-        'border-y border-r border-input text-sm transition-all',
-        'first:rounded-l-md first:border-l last:rounded-r-md',
-        isActive && 'z-10 ring-2 ring-ring ring-offset-background',
-        className
-      )}
-      {...props}
-    >
-      {char}
-      {hasFakeCaret && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <div className="h-4 w-px animate-caret-blink bg-foreground duration-1000" />
-        </div>
-      )}
-    </div>
-  );
-}
-
-export interface InputOTPSeparatorProps extends BaseProps {}
-
-export function InputOTPSeparator({
-  className,
-  ...props
-}: InputOTPSeparatorProps) {
-  return (
-    <div
-      role="separator"
-      className={cn('flex items-center text-muted-foreground', className)}
-      {...props}
-    >
-      <svg
-        xmlns="http://www.w3.org/2000/svg"
-        width="24"
-        height="24"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        className="h-4 w-4"
-      >
-        <circle cx="12" cy="12" r="1" />
-      </svg>
-    </div>
-  );
-}
-
-// ============================================================================
 // ThemeSwitcher
 // ============================================================================
 
@@ -1282,38 +1071,6 @@ export function ThemeSwitcher({
 // Iframe
 // ============================================================================
 
-/**
- * Validate an Iframe `src` URL.
- * Allows only `http:`, `https:`, or relative `/` paths (rejecting `//`, `/\`,
- * `javascript:`, `vbscript:`, `data:`, `blob:`, etc.).
- */
-export function sanitizeIframeSrc(src?: string): string | undefined {
-  if (typeof src !== 'string') return undefined;
-  // eslint-disable-next-line no-control-regex
-  const cleaned = src.replace(/[\u0000-\u001F\u007F]+/g, '').trim();
-  if (!cleaned) return undefined;
-
-  // Reject protocol-relative // and backslash-prefixed /\ tricks
-  if (/^\/[\\/]/.test(cleaned)) {
-    return undefined;
-  }
-
-  // Allow relative paths starting with a single /
-  if (cleaned.startsWith('/')) {
-    return cleaned;
-  }
-
-  try {
-    const parsed = new URL(cleaned);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return cleaned;
-    }
-  } catch {
-    return undefined;
-  }
-  return undefined;
-}
-
 export interface IframeProps extends BaseProps {
   src?: string;
   srcdoc?: string;
@@ -1358,7 +1115,16 @@ export function Iframe({
   const effectiveSandbox =
     sandbox === undefined || sandbox === null ? 'allow-scripts' : sandbox;
 
-  const safeSrc = sanitizeIframeSrc(src);
+  const safeSrc = src
+    ? sanitizeUrl(src, {
+        allowExternal: true,
+        allowProtocolRelative: false,
+        allowMailto: false,
+        allowTel: false,
+        allowHash: false,
+        fallback: '',
+      }) || undefined
+    : undefined;
 
   // Disallow `srcdoc` when sandbox is empty/disabled or combines allow-scripts + allow-same-origin
   // unless explicitly opted in.
@@ -1421,10 +1187,6 @@ export const UtilityComponents = {
   ResizablePanelGroup,
   ResizablePanel,
   ResizableHandle,
-  InputOTP,
-  InputOTPGroup,
-  InputOTPSlot,
-  InputOTPSeparator,
   ThemeSwitcher,
   Toaster,
   Iframe,

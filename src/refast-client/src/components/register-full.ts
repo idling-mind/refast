@@ -14,7 +14,7 @@ import { Input, InputWrapper, Textarea, Select, SelectOption, Checkbox, Radio, R
 import { FileUploader } from './shadcn/file-uploader';
 import { Form, FormField } from './shadcn/form';
 import { Slot } from './shadcn/slot';
-import { Heading, Paragraph, Link, Code, BlockQuote, List, ListItem, Label, Kbd } from './shadcn/typography';
+import { Heading, Paragraph, Link, BlockQuote, List, ListItem, Label, Kbd } from './shadcn/typography';
 import { Alert, AlertTitle, AlertDescription, Badge, Progress, Spinner, Skeleton } from './shadcn/feedback';
 import { ConnectionStatus } from './shadcn/ConnectionStatus';
 import { Icon } from './shadcn/icon';
@@ -83,7 +83,6 @@ componentRegistry.register('FormField', FormField);
 componentRegistry.register('Heading', Heading);
 componentRegistry.register('Paragraph', Paragraph);
 componentRegistry.register('Link', Link);
-componentRegistry.register('Code', Code);
 componentRegistry.register('BlockQuote', BlockQuote);
 componentRegistry.register('List', List);
 componentRegistry.register('ListItem', ListItem);
@@ -144,9 +143,12 @@ componentRegistry.register('Timer', Timer as React.ComponentType);
 
 componentRegistry.registerLazyChunk({
   name: 'markdown',
-  componentNames: ['Markdown'],
+  componentNames: ['Markdown', 'Code'],
   loader: () =>
-    import('./shadcn/typography').then((m) => ({ Markdown: m.Markdown })),
+    import('./shadcn/markdown').then((m) => ({
+      Markdown: m.Markdown,
+      Code: m.Code,
+    })),
 });
 
 componentRegistry.registerLazyChunk({

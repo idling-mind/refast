@@ -116,7 +116,6 @@ describe('Refast Client UI Integration & Adversarial Security Suite', () => {
 
   beforeEach(() => {
     MockWebSocket.instances = [];
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (globalThis as any).WebSocket = MockWebSocket;
     persistentStateManager.reset();
     document.body.innerHTML = '';
@@ -130,7 +129,6 @@ describe('Refast Client UI Integration & Adversarial Security Suite', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (globalThis as any).WebSocket = OriginalWebSocket;
     persistentStateManager.reset();
     if (originalLocalStorageDesc) {
@@ -139,7 +137,6 @@ describe('Refast Client UI Integration & Adversarial Security Suite', () => {
     if (originalSessionStorageDesc) {
       Object.defineProperty(window, 'sessionStorage', originalSessionStorageDesc);
     }
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     delete (window as any).__pwn;
   });
 
@@ -759,7 +756,6 @@ describe('Refast Client UI Integration & Adversarial Security Suite', () => {
     expect(document.querySelector('svg[onload]')).toBeNull();
     expect(document.querySelector('[onload]')).toBeNull();
     expect(document.querySelector('iframe')).toBeNull();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect((window as any).__pwn).toBeUndefined();
 
     // Direct <Iframe> safety check: always sandboxed, blocks srcdoc when sandbox=""
@@ -844,9 +840,7 @@ describe('Refast Client UI Integration & Adversarial Security Suite', () => {
         '{"type":"update","targetId":"proto-target","operation":"update_props","props":{"__proto__":{"polluted":true},"constructor":{"prototype":{"polluted":true}},"title":"Safe After Attack"}}'
       );
     });
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect(({} as any).polluted).toBeUndefined();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect((Object.prototype as any).polluted).toBeUndefined();
     expect(screen.getByText('Proto Safe')).toHaveAttribute('title', 'Safe After Attack');
   });

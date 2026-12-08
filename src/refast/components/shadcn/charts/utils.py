@@ -2,11 +2,11 @@
 
 from typing import Any, Literal
 
-from refast.components.base import Component, serialize_action
+from refast.components.shadcn.charts.base import ChartComponent
 from refast.context import Callback
 
 
-class XAxis(Component):
+class XAxis(ChartComponent):
     """
     X-axis component.
 
@@ -116,10 +116,8 @@ class XAxis(Component):
         self.name = name
 
     def render(self) -> dict[str, Any]:
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": {
+        return self._render_chart(
+            {
                 "data_key": self.data_key,
                 "orientation": self.orientation,
                 "type": self.type,
@@ -148,13 +146,12 @@ class XAxis(Component):
                 "min_tick_gap": self.min_tick_gap,
                 "unit": self.unit,
                 "name": self.name,
-                **({"class_name": self.class_name} if self.class_name else {}),
-                **self._serialize_extra_props(),
             },
-        }
+            include_children=False,
+        )
 
 
-class YAxis(Component):
+class YAxis(ChartComponent):
     """
     Y-axis component.
 
@@ -264,10 +261,8 @@ class YAxis(Component):
         self.name = name
 
     def render(self) -> dict[str, Any]:
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": {
+        return self._render_chart(
+            {
                 "data_key": self.data_key,
                 "orientation": self.orientation,
                 "type": self.type,
@@ -296,13 +291,12 @@ class YAxis(Component):
                 "min_tick_gap": self.min_tick_gap,
                 "unit": self.unit,
                 "name": self.name,
-                **({"class_name": self.class_name} if self.class_name else {}),
-                **self._serialize_extra_props(),
             },
-        }
+            include_children=False,
+        )
 
 
-class CartesianGrid(Component):
+class CartesianGrid(ChartComponent):
     """
     Cartesian grid component.
 
@@ -379,10 +373,8 @@ class CartesianGrid(Component):
         self.y_axis_id = y_axis_id
 
     def render(self) -> dict[str, Any]:
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": {
+        return self._render_chart(
+            {
                 "stroke_dasharray": self.stroke_dasharray,
                 "vertical": self.vertical,
                 "horizontal": self.horizontal,
@@ -400,13 +392,12 @@ class CartesianGrid(Component):
                 "syncWithTicks": self.sync_with_ticks,
                 "x_axis_id": self.x_axis_id,
                 "y_axis_id": self.y_axis_id,
-                **({"class_name": self.class_name} if self.class_name else {}),
-                **self._serialize_extra_props(),
             },
-        }
+            include_children=False,
+        )
 
 
-class ReferenceLine(Component):
+class ReferenceLine(ChartComponent):
     """
     Reference line component.
 
@@ -465,10 +456,8 @@ class ReferenceLine(Component):
         self.position = position
 
     def render(self) -> dict[str, Any]:
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": {
+        return self._render_chart(
+            {
                 "y": self.y,
                 "x": self.x,
                 "stroke": self.stroke,
@@ -480,13 +469,12 @@ class ReferenceLine(Component):
                 "ifOverflow": self.if_overflow,
                 "segment": self.segment,
                 "position": self.position,
-                **({"class_name": self.class_name} if self.class_name else {}),
-                **self._serialize_extra_props(),
             },
-        }
+            include_children=False,
+        )
 
 
-class ReferenceArea(Component):
+class ReferenceArea(ChartComponent):
     """
     Reference area component for highlighting regions.
 
@@ -551,10 +539,8 @@ class ReferenceArea(Component):
         self.label = label
 
     def render(self) -> dict[str, Any]:
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": {
+        return self._render_chart(
+            {
                 "x1": self.x1,
                 "x2": self.x2,
                 "y1": self.y1,
@@ -568,13 +554,12 @@ class ReferenceArea(Component):
                 "stroke_width": self.stroke_width,
                 "stroke_dasharray": self.stroke_dasharray,
                 "label": self.label,
-                **({"class_name": self.class_name} if self.class_name else {}),
-                **self._serialize_extra_props(),
             },
-        }
+            include_children=False,
+        )
 
 
-class ReferenceDot(Component):
+class ReferenceDot(ChartComponent):
     """
     Reference dot component.
 
@@ -630,10 +615,8 @@ class ReferenceDot(Component):
         self.label = label
 
     def render(self) -> dict[str, Any]:
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": {
+        return self._render_chart(
+            {
                 "x": self.x,
                 "y": self.y,
                 "r": self.r,
@@ -644,13 +627,12 @@ class ReferenceDot(Component):
                 "stroke": self.stroke,
                 "stroke_width": self.stroke_width,
                 "label": self.label,
-                **({"class_name": self.class_name} if self.class_name else {}),
-                **self._serialize_extra_props(),
             },
-        }
+            include_children=False,
+        )
 
 
-class Brush(Component):
+class Brush(ChartComponent):
     """
     Brush component for zooming and panning.
 
@@ -718,10 +700,8 @@ class Brush(Component):
         self.on_change = on_change
 
     def render(self) -> dict[str, Any]:
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": {
+        return self._render_chart(
+            {
                 "data_key": self.data_key,
                 "height": self.height,
                 "stroke": self.stroke,
@@ -735,14 +715,13 @@ class Brush(Component):
                 "fill": self.fill,
                 "padding": self.padding,
                 "alwaysShowText": self.always_show_text,
-                "on_change": serialize_action(self.on_change),
-                **({"class_name": self.class_name} if self.class_name else {}),
-                **self._serialize_extra_props(),
+                "on_change": self.on_change,
             },
-        }
+            include_children=False,
+        )
 
 
-class Cell(Component):
+class Cell(ChartComponent):
     """
     Cell component for individual styling in Pie/Bar charts.
 
@@ -774,19 +753,16 @@ class Cell(Component):
         self.stroke = stroke
 
     def render(self) -> dict[str, Any]:
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": {
+        return self._render_chart(
+            {
                 "fill": self.fill,
                 "stroke": self.stroke,
-                **({"class_name": self.class_name} if self.class_name else {}),
-                **self._serialize_extra_props(),
             },
-        }
+            include_children=False,
+        )
 
 
-class LabelList(Component):
+class LabelList(ChartComponent):
     """
     LabelList component for data labels on chart elements.
 
@@ -830,23 +806,20 @@ class LabelList(Component):
         self.font_size = font_size
 
     def render(self) -> dict[str, Any]:
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": {
+        return self._render_chart(
+            {
                 "data_key": self.data_key,
                 "position": self.position,
                 "offset": self.offset,
                 "angle": self.angle,
                 "fill": self.fill,
                 "fontSize": self.font_size,
-                **({"class_name": self.class_name} if self.class_name else {}),
-                **self._serialize_extra_props(),
             },
-        }
+            include_children=False,
+        )
 
 
-class Label(Component):
+class Label(ChartComponent):
     """
     Label component for chart annotations.
 
@@ -890,23 +863,20 @@ class Label(Component):
         self.font_size = font_size
 
     def render(self) -> dict[str, Any]:
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": {
+        return self._render_chart(
+            {
                 "value": self.value,
                 "position": self.position,
                 "offset": self.offset,
                 "angle": self.angle,
                 "fill": self.fill,
                 "fontSize": self.font_size,
-                **({"class_name": self.class_name} if self.class_name else {}),
-                **self._serialize_extra_props(),
             },
-        }
+            include_children=False,
+        )
 
 
-class ErrorBar(Component):
+class ErrorBar(ChartComponent):
     """
     ErrorBar component for displaying data uncertainty.
 
@@ -959,10 +929,8 @@ class ErrorBar(Component):
         self.animation_easing = animation_easing
 
     def render(self) -> dict[str, Any]:
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": {
+        return self._render_chart(
+            {
                 "data_key": self.data_key,
                 "width": self.width,
                 "direction": self.direction,
@@ -972,7 +940,6 @@ class ErrorBar(Component):
                 "animationBegin": self.animation_begin,
                 "animation_duration": self.animation_duration,
                 "animationEasing": self.animation_easing,
-                **({"class_name": self.class_name} if self.class_name else {}),
-                **self._serialize_extra_props(),
             },
-        }
+            include_children=False,
+        )

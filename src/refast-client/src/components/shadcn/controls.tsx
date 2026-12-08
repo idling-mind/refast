@@ -1039,6 +1039,7 @@ export function Calendar({
         Root: ({ className, rootRef, ...props }) => {
           return (
             <div
+              id={id}
               data-slot="calendar"
               ref={rootRef}
               className={cn(className)}

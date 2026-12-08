@@ -132,8 +132,10 @@ export function deepMerge<
 }
 
 export interface SanitizeUrlOptions {
-  /** Allow external origins and protocol-relative URLs (default: true). */
+  /** Allow external origins (default: true). */
   allowExternal?: boolean;
+  /** Allow protocol-relative URLs such as `//cdn.example.com` (default: false). */
+  allowProtocolRelative?: boolean;
   /** Allow `mailto:` URLs (default: true). */
   allowMailto?: boolean;
   /** Allow `tel:` URLs (default: true). */
@@ -147,16 +149,17 @@ export interface SanitizeUrlOptions {
 }
 
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]+/g;
-const PROTOCOL_RELATIVE_RE = /^(?:\/\/|\\\\|\/\\|\\\/)/;
+const BACKSLASH_PROTOCOL_RE = /^(?:\\\\|\/\\|\\\/)/;
 
 /**
  * Sanitize a URL before assigning to `href`, `src`, `window.open`, or history APIs.
  *
  * Strips ASCII control characters and surrounding whitespace, allows safe relative
- * URLs (`/path`, `./path`, `../path`, `#anchor`), and restricts absolute URLs to
- * `http:` / `https:` (plus optional `mailto:`, `tel:`, `blob:`). Rejects
- * `javascript:`, `vbscript:`, `data:`, and protocol-relative external URLs when
- * `allowExternal` is `false`.
+ * URLs (`/path`, `./path`, `../path`, `?query`, `#anchor`), and restricts absolute URLs
+ * to `http:` / `https:` (plus optional `mailto:`, `tel:`, `blob:`). Always rejects
+ * `javascript:`, `vbscript:`, `data:`, and backslash protocol-relative bypasses
+ * (`/\evil.com`, `\\evil.com`, `\/evil.com`). Rejects `//...` protocol-relative URLs
+ * unless both `allowExternal` and `allowProtocolRelative` are `true`.
  */
 export function sanitizeUrl(
   url?: string,
@@ -164,6 +167,7 @@ export function sanitizeUrl(
 ): string {
   const {
     allowExternal = true,
+    allowProtocolRelative = false,
     allowMailto = true,
     allowTel = true,
     allowHash = true,
@@ -187,8 +191,13 @@ export function sanitizeUrl(
     return allowHash ? cleaned : fallback;
   }
 
-  // Protocol-relative or backslash-prefixed URLs (e.g. //evil.com, /\evil.com)
-  if (!allowExternal && PROTOCOL_RELATIVE_RE.test(cleaned)) {
+  // Always block backslash protocol-relative tricks (/\evil.com, \\evil.com, \/evil.com)
+  if (BACKSLASH_PROTOCOL_RE.test(cleaned)) {
+    return fallback;
+  }
+
+  // Block protocol-relative URLs (e.g. //evil.com) unless explicitly allowed
+  if (cleaned.startsWith('//') && (!allowExternal || !allowProtocolRelative)) {
     return fallback;
   }
 

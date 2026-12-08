@@ -1,9 +1,13 @@
+import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, act, fireEvent } from '@testing-library/react';
-import { ComponentRenderer } from '../ComponentRenderer';
+import * as TooltipPrimitive from '@radix-ui/react-tooltip';
+import { ComponentRenderer, mergeComponentProps } from '../ComponentRenderer';
 import { componentRegistry } from '../registry';
 import { ToastManager, toast } from '../ToastManager';
 import DebugPanel, { JsonValue } from '../DebugPanel';
+import { Tooltip } from '../shadcn/data_display';
+import { Button } from '../shadcn/button';
 import { refastBus } from '../../utils/eventBus';
 import { ComponentTree, UpdateMessage } from '../../types';
 
@@ -53,7 +57,6 @@ describe('ComponentRenderer - Unknown components & DOM clobbering defense', () =
   });
 
   it('blocks DOM clobbering when window.__REFAST_DEBUG__ is a truthy non-boolean (e.g. HTMLElement)', () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (window as any).__REFAST_DEBUG__ = document.createElement('div');
     const { container } = render(<ComponentRenderer tree={unknownTree} />);
     expect(container.firstChild).toBeNull();
@@ -159,7 +162,6 @@ describe('HIGH-15: ToastManager action/cancel schema & batched componentUpdates'
         message: 'Saved!',
         variant: 'success',
         // Legacy callback_id shape (previously crashed assertNever)
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         action: { label: 'Undo', callback_id: 'cb_undo' } as any,
         cancel: {
           label: 'Dismiss',
@@ -256,5 +258,190 @@ describe('MED-06: DebugPanel JsonValue guards & drag listener cleanup', () => {
     const removedEvents = removeSpy.mock.calls.map(([eventName]) => eventName);
     expect(removedEvents).toContain('mousemove');
     expect(removedEvents).toContain('mouseup');
+  });
+});
+
+describe('mergeComponentProps & Tooltip + Button asChild regression (examples/hello.py)', () => {
+  beforeEach(() => {
+    mockInvokeCallback.mockClear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('mergeComponentProps composes shared event handlers, className, style and preserves child id', () => {
+    const order: string[] = [];
+    const childClick = vi.fn((arg: string) => order.push(`child:${arg}`));
+    const parentClick = vi.fn((arg: string) => order.push(`parent:${arg}`));
+    const childOnly = vi.fn();
+    const parentOnly = vi.fn();
+
+    const merged = mergeComponentProps(
+      {
+        id: 'child-btn',
+        className: 'btn-primary',
+        style: { color: 'red', padding: '4px' },
+        onClick: childClick,
+        onFocus: childOnly,
+        once: 'child-once',
+      },
+      {
+        id: 'parent-trigger-id',
+        className: 'radix-trigger',
+        style: { backgroundColor: 'blue', padding: '8px' },
+        onClick: parentClick,
+        onPointerMove: parentOnly,
+        once: 'parent-once',
+        'data-state': 'closed',
+      },
+    );
+
+    // Child id is preserved over forwarded id
+    expect(merged.id).toBe('child-btn');
+    // className is composed
+    expect(merged.className).toBe('btn-primary radix-trigger');
+    // style objects are merged
+    expect(merged.style).toEqual({
+      color: 'red',
+      padding: '8px',
+      backgroundColor: 'blue',
+    });
+    // Non-event props starting with "on" (lowercase 3rd char) are not treated as event handlers
+    expect(merged.once).toBe('parent-once');
+    expect(merged['data-state']).toBe('closed');
+    // Unshared handlers remain intact
+    expect(merged.onFocus).toBe(childOnly);
+    expect(merged.onPointerMove).toBe(parentOnly);
+
+    // Shared onClick invokes BOTH child and parent handlers in order with forwarded args
+    expect(typeof merged.onClick).toBe('function');
+    (merged.onClick as (arg: string) => void)('evt');
+    expect(childClick).toHaveBeenCalledWith('evt');
+    expect(parentClick).toHaveBeenCalledWith('evt');
+    expect(order).toEqual(['child:evt', 'parent:evt']);
+  });
+
+  it('invokes BOTH Button Refast callback AND Radix TooltipTrigger click handler when Button is wrapped in Tooltip', () => {
+    componentRegistry.register('Tooltip', Tooltip);
+    componentRegistry.register('Button', Button);
+
+    const tree: ComponentTree = {
+      type: 'Tooltip',
+      id: 'hello-tooltip',
+      props: { content: 'Click to increment' },
+      children: [
+        {
+          type: 'Button',
+          id: 'hello-btn',
+          props: {
+            class_name: 'hello-btn-class',
+            style: { color: 'rgb(255, 0, 0)' },
+            on_click: { callbackId: 'cb_increment', boundArgs: { step: 1 } },
+          },
+          children: ['Increment'],
+        },
+      ],
+    };
+
+    render(<ComponentRenderer tree={tree} />);
+
+    const button = screen.getByRole('button', { name: 'Increment' });
+    // Child id, className, style, and Radix trigger data-state attribute are all present
+    expect(button).toHaveAttribute('id', 'hello-btn');
+    expect(button.className).toContain('hello-btn-class');
+    expect(button.style.color).toBe('rgb(255, 0, 0)');
+    expect(button).toHaveAttribute('data-state', 'closed');
+
+    // Clicking invokes Button's Refast callback even though Radix TooltipTrigger clones its own onClick onto ComponentRenderer
+    fireEvent.click(button);
+    expect(mockInvokeCallback).toHaveBeenCalledTimes(1);
+    expect(mockInvokeCallback).toHaveBeenCalledWith(
+      'cb_increment',
+      { step: 1 },
+      expect.any(Object),
+    );
+
+    // Also verify directly with Radix TooltipPrimitive.Trigger(asChild, onClick=spy)
+    // that BOTH Button's Refast callback AND Radix TooltipTrigger's onClick fire on a single click.
+    mockInvokeCallback.mockClear();
+    const radixClickSpy = vi.fn();
+    render(
+      <TooltipPrimitive.Provider>
+        <TooltipPrimitive.Root>
+          <TooltipPrimitive.Trigger asChild onClick={radixClickSpy}>
+            <ComponentRenderer
+              tree={{
+                type: 'Button',
+                id: 'radix-btn',
+                props: {
+                  on_click: { callbackId: 'cb_radix_btn', boundArgs: { source: 'tooltip' } },
+                },
+                children: ['Radix Trigger Button'],
+              }}
+            />
+          </TooltipPrimitive.Trigger>
+        </TooltipPrimitive.Root>
+      </TooltipPrimitive.Provider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Radix Trigger Button' }));
+    expect(mockInvokeCallback).toHaveBeenCalledTimes(1);
+    expect(mockInvokeCallback).toHaveBeenCalledWith(
+      'cb_radix_btn',
+      { source: 'tooltip' },
+      expect.any(Object),
+    );
+    expect(radixClickSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves child id, composes className/style, and invokes both handlers when an asChild trigger clones props onto ComponentRenderer', () => {
+    componentRegistry.register('Button', Button);
+
+    const triggerClickSpy = vi.fn();
+    const AsChildTrigger = ({ children }: { children?: React.ReactNode }) => {
+      const child = React.Children.toArray(children)[0] as React.ReactElement<any>;
+      return React.cloneElement(child, {
+        id: 'trigger-override-id',
+        className: 'trigger-injected-class',
+        style: { borderWidth: '2px' },
+        onClick: triggerClickSpy,
+        'data-trigger-attached': 'true',
+      });
+    };
+    componentRegistry.register('AsChildTrigger', AsChildTrigger);
+
+    const tree: ComponentTree = {
+      type: 'AsChildTrigger',
+      id: 'trigger-wrapper',
+      props: {},
+      children: [
+        {
+          type: 'Button',
+          id: 'my-real-button-id',
+          props: {
+            class_name: 'my-button-class',
+            style: { color: 'rgb(0, 128, 0)' },
+            on_click: { callbackId: 'cb_dual_click', boundArgs: {} },
+          },
+          children: ['Click Me'],
+        },
+      ],
+    };
+
+    render(<ComponentRenderer tree={tree} />);
+
+    const button = screen.getByRole('button', { name: 'Click Me' });
+    expect(button).toHaveAttribute('id', 'my-real-button-id');
+    expect(button.className).toContain('my-button-class');
+    expect(button.className).toContain('trigger-injected-class');
+    expect(button.style.color).toBe('rgb(0, 128, 0)');
+    expect(button.style.borderWidth).toBe('2px');
+    expect(button).toHaveAttribute('data-trigger-attached', 'true');
+
+    fireEvent.click(button);
+    expect(mockInvokeCallback).toHaveBeenCalledTimes(1);
+    expect(mockInvokeCallback).toHaveBeenCalledWith('cb_dual_click', {}, expect.any(Object));
+    expect(triggerClickSpy).toHaveBeenCalledTimes(1);
   });
 });

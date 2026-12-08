@@ -453,7 +453,6 @@ export function useWebSocket(options: WebSocketOptions) {
       clearTimeout(timeoutId);
       disconnect();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url]);
 
   return {

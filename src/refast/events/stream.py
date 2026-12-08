@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-import urllib.parse
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -12,70 +11,12 @@ from typing import TYPE_CHECKING, Any
 from fastapi import WebSocket, WebSocketDisconnect
 
 from refast.events.types import Event
+from refast.security.origin import validate_websocket_request_origin
 
 if TYPE_CHECKING:
     from refast.app import RefastApp
 
 logger = logging.getLogger(__name__)
-
-
-def _normalize_origin(origin: str) -> tuple[str, str] | None:
-    """Parse and normalize an HTTP(S) Origin header to ``(scheme, host[:port])``.
-
-    Returns ``None`` for invalid, non-HTTP(S), or ``"null"`` origins.
-    """
-    if not origin or not isinstance(origin, str):
-        return None
-    trimmed = origin.strip()
-    if not trimmed or trimmed.lower() == "null":
-        return None
-    try:
-        parsed = urllib.parse.urlsplit(trimmed)
-    except ValueError:
-        return None
-    scheme = parsed.scheme.lower()
-    if scheme not in ("http", "https"):
-        return None
-    if not parsed.hostname:
-        return None
-    if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
-        return None
-    try:
-        port = parsed.port
-    except ValueError:
-        return None
-    host = parsed.hostname.lower()
-    if ":" in host:
-        host = f"[{host}]"
-    default_port = 443 if scheme == "https" else 80
-    if port is not None and port != default_port:
-        netloc = f"{host}:{port}"
-    else:
-        netloc = host
-    return scheme, netloc
-
-
-def _normalize_host(host_header: str, scheme: str) -> str | None:
-    """Normalize a request ``Host`` header for comparison against a normalized Origin."""
-    if not host_header:
-        return None
-    try:
-        parsed = urllib.parse.urlsplit(f"{scheme}://{host_header.strip()}")
-    except ValueError:
-        return None
-    if not parsed.hostname:
-        return None
-    try:
-        port = parsed.port
-    except ValueError:
-        return None
-    host = parsed.hostname.lower()
-    if ":" in host:
-        host = f"[{host}]"
-    default_port = 443 if scheme == "https" else 80
-    if port is not None and port != default_port:
-        return f"{host}:{port}"
-    return host
 
 
 @dataclass
@@ -284,45 +225,10 @@ class EventStream:
         allowed_origins: list[str] | None = None,
     ) -> bool:
         """Validate WebSocket handshake ``Origin`` header before accept."""
-        headers = getattr(websocket, "headers", None)
-        origin = headers.get("origin") if hasattr(headers, "get") else None
-        if origin is None:
-            return True
-
         effective_allowed = (
             allowed_origins if allowed_origins is not None else self.allowed_origins
         )
-        if effective_allowed is not None:
-            if "*" in effective_allowed:
-                return True
-            norm_origin = _normalize_origin(origin)
-            if norm_origin is None:
-                return False
-            allowed_norm = {_normalize_origin(o) for o in effective_allowed}
-            allowed_norm.discard(None)
-            return norm_origin in allowed_norm
-
-        norm_origin = _normalize_origin(origin)
-        if norm_origin is None:
-            return False
-        origin_scheme, origin_netloc = norm_origin
-
-        scope = getattr(websocket, "scope", None) or {}
-        ws_scheme = str(scope.get("scheme", "ws")).lower() if hasattr(scope, "get") else "ws"
-        if ws_scheme == "wss" and origin_scheme != "https":
-            return False
-
-        host_header = headers.get("host") if hasattr(headers, "get") else None
-        if not host_header:
-            url = getattr(websocket, "url", None)
-            host_header = getattr(url, "netloc", None)
-        if not host_header:
-            return False
-        norm_host = _normalize_host(str(host_header), origin_scheme)
-        if norm_host is None:
-            return False
-
-        return origin_netloc == norm_host
+        return validate_websocket_request_origin(websocket, effective_allowed)
 
     @asynccontextmanager
     async def connection(
@@ -331,6 +237,7 @@ class EventStream:
         session_id: str | None = None,
         *,
         allowed_origins: list[str] | None = None,
+        skip_origin_check: bool = False,
     ) -> AsyncIterator[WebSocketConnection]:
         """
         Context manager for WebSocket connection lifecycle.
@@ -347,11 +254,15 @@ class EventStream:
             websocket: The FastAPI WebSocket
             session_id: Optional session ID
             allowed_origins: Optional override for allowed WebSocket origins
+            skip_origin_check: Skip Origin validation (for callers that already
+                validated the handshake before entering the context manager).
 
         Yields:
             The WebSocket connection
         """
-        if not self._is_origin_allowed(websocket, allowed_origins=allowed_origins):
+        if not skip_origin_check and not self._is_origin_allowed(
+            websocket, allowed_origins=allowed_origins
+        ):
             headers = getattr(websocket, "headers", None)
             origin = headers.get("origin") if hasattr(headers, "get") else None
             logger.warning("Rejected WebSocket connection from disallowed Origin: %r", origin)

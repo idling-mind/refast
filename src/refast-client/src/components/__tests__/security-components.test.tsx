@@ -4,12 +4,12 @@ import {
   Heading,
   Link,
   BlockQuote,
-  Code,
-  MermaidDiagram,
-  sanitizeHref,
   isSafeCssColor,
 } from '../shadcn/typography';
-import { Iframe, ThemeSwitcher, InputOTP, Carousel, sanitizeIframeSrc } from '../shadcn/utility';
+import { Code, MermaidDiagram } from '../shadcn/markdown';
+import { Iframe, ThemeSwitcher, Carousel } from '../shadcn/utility';
+import { InputOTP } from '../shadcn/controls';
+import { sanitizeUrl } from '../../utils';
 import { Timer } from '../shadcn/timer';
 import { KeyboardShortcut, normaliseCombo } from '../shadcn/keyboard';
 import { Icon, hasIcon } from '../shadcn/icon';
@@ -82,12 +82,13 @@ describe('Typography security & resilience', () => {
     });
 
     it('allows safe http, https, mailto, tel, hash, and relative URLs', () => {
-      expect(sanitizeHref('https://example.com/a', '#')).toBe('https://example.com/a');
-      expect(sanitizeHref('http://example.com', '#')).toBe('http://example.com');
-      expect(sanitizeHref('mailto:user@example.com', '#')).toBe('mailto:user@example.com');
-      expect(sanitizeHref('tel:+123456789', '#')).toBe('tel:+123456789');
-      expect(sanitizeHref('/docs/intro', '#')).toBe('/docs/intro');
-      expect(sanitizeHref('#section-1', '#')).toBe('#section-1');
+      const linkOpts = { allowMailto: true, allowTel: true, fallback: '#' };
+      expect(sanitizeUrl('https://example.com/a', linkOpts)).toBe('https://example.com/a');
+      expect(sanitizeUrl('http://example.com', linkOpts)).toBe('http://example.com');
+      expect(sanitizeUrl('mailto:user@example.com', linkOpts)).toBe('mailto:user@example.com');
+      expect(sanitizeUrl('tel:+123456789', linkOpts)).toBe('tel:+123456789');
+      expect(sanitizeUrl('/docs/intro', linkOpts)).toBe('/docs/intro');
+      expect(sanitizeUrl('#section-1', linkOpts)).toBe('#section-1');
     });
 
     it('sets rel="noopener noreferrer" when target="_blank" even if external=false', () => {
@@ -243,9 +244,17 @@ describe('Utility components security & resilience', () => {
     });
 
     it('allows http, https, and relative / paths in src', () => {
-      expect(sanitizeIframeSrc('https://example.com/embed')).toBe('https://example.com/embed');
-      expect(sanitizeIframeSrc('http://example.com/embed')).toBe('http://example.com/embed');
-      expect(sanitizeIframeSrc('/embed/widget')).toBe('/embed/widget');
+      const iframeOpts = {
+        allowExternal: true,
+        allowProtocolRelative: false,
+        allowMailto: false,
+        allowTel: false,
+        allowHash: false,
+        fallback: '',
+      };
+      expect(sanitizeUrl('https://example.com/embed', iframeOpts)).toBe('https://example.com/embed');
+      expect(sanitizeUrl('http://example.com/embed', iframeOpts)).toBe('http://example.com/embed');
+      expect(sanitizeUrl('/embed/widget', iframeOpts)).toBe('/embed/widget');
     });
 
     it.each([
@@ -362,7 +371,8 @@ describe('Utility components security & resilience', () => {
   describe('InputOTP', () => {
     it('guards negative maxLength and value longer than maxLength without RangeError', () => {
       const { container: c1 } = render(<InputOTP maxLength={-3} value="12345" />);
-      expect(c1.querySelectorAll('input')).toHaveLength(0);
+      // Canonical InputOTP in controls.tsx falls back to default 6 slots for non-positive maxLength
+      expect(c1.querySelectorAll('input')).toHaveLength(6);
 
       const { container: c2 } = render(<InputOTP maxLength={4} value="123456789" />);
       const inputs = c2.querySelectorAll('input');

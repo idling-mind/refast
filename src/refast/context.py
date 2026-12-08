@@ -30,6 +30,7 @@ from refast.utils.url import sanitize_url
 if TYPE_CHECKING:
     from refast.app import RefastApp
     from refast.components.base import Component
+    from refast.events.stream import WebSocketConnection
     from refast.session.session import Session
 
 T = TypeVar("T")
@@ -83,8 +84,10 @@ class Context(Generic[T]):
         request: Request | None = None,
         websocket: WebSocket | None = None,
         app: "RefastApp | None" = None,
+        connection: "WebSocketConnection | None" = None,
     ):
         self._websocket = websocket
+        self._connection = connection
         self._request = request
         if self._request is None and websocket is not None:
             scope = getattr(websocket, "scope", None)
@@ -113,7 +116,16 @@ class Context(Generic[T]):
         self._query_string: str = ""
         self._callbacks: dict[str, RegisteredCallback] = {}
         self._callback_error_handlers: dict[str, Callable[..., Any]] = {}
-        self._channels: set[str] = set()
+        # Share the subscription set with WebSocketConnection when present so
+        # conn.subscribe()/unsubscribe() and ctx._channels never drift out of sync.
+        self._channels: set[str] = (
+            connection.subscriptions if connection is not None else set()
+        )
+
+    @property
+    def connection(self) -> "WebSocketConnection | None":
+        """The EventStream WebSocketConnection bound to this context, if any."""
+        return self._connection
 
     @staticmethod
     def _extract_middleware_session(
@@ -1353,6 +1365,71 @@ class Context(Generic[T]):
                 }
             )
 
+    async def _broadcast_payload(
+        self,
+        payload: dict[str, Any],
+        *,
+        event_type: str,
+        exclude_self: bool,
+    ) -> int:
+        """Fan out a JSON-sanitized payload via BroadcastManager/EventStream and active_contexts.
+
+        Delegates to ``self._app.broadcaster.broadcast_raw(...)`` (which handles
+        concurrent bounded delivery, slow-consumer eviction, and optional
+        ``PubSubBackend`` multi-worker publishing) and also delivers to any
+        ``app.active_contexts`` entries not tracked in ``event_stream`` (for
+        backward compatibility with tests that patch ``active_contexts``).
+        """
+        if not self._app:
+            return 0
+
+        safe_payload = sanitize_json_value(payload)
+        sent_count = 0
+        covered_websockets: set[int] = set()
+
+        event_stream = getattr(self._app, "event_stream", None)
+        broadcaster = getattr(self._app, "broadcaster", None)
+
+        if event_stream is not None:
+            for conn in event_stream.get_all_connections():
+                if conn.websocket is not None:
+                    covered_websockets.add(id(conn.websocket))
+
+        if broadcaster is not None and (
+            (event_stream is not None and event_stream.connection_count > 0)
+            or broadcaster.pubsub is not None
+        ):
+            sent_count += await broadcaster.broadcast_raw(
+                safe_payload,
+                event_type=event_type,
+                exclude_connection_id=(
+                    self._connection.id if (exclude_self and self._connection is not None) else None
+                ),
+                exclude_websocket=self._websocket if exclude_self else None,
+            )
+
+        # Deliver to any active_contexts not already tracked in EventStream
+        extra_targets = [
+            other_ctx._websocket
+            for other_ctx in self._app.active_contexts
+            if other_ctx._websocket is not None
+            and id(other_ctx._websocket) not in covered_websockets
+            and not (exclude_self and other_ctx._websocket == self._websocket)
+        ]
+        if extra_targets:
+
+            async def _send(ws: WebSocket) -> bool:
+                try:
+                    await asyncio.wait_for(ws.send_json(safe_payload), timeout=5.0)
+                    return True
+                except Exception:
+                    return False
+
+            results = await asyncio.gather(*(_send(ws) for ws in extra_targets))
+            sent_count += sum(1 for ok in results if ok)
+
+        return sent_count
+
     async def broadcast_theme(self, theme: Any) -> int:
         """
         Broadcast a theme change to **all** connected clients.
@@ -1376,29 +1453,15 @@ class Context(Generic[T]):
         if not self._app:
             return 0
 
-        payload = sanitize_json_value(
-            {
-                "type": "theme_update",
-                "theme": theme.to_dict(),
-            }
+        payload = {
+            "type": "theme_update",
+            "theme": theme.to_dict(),
+        }
+        return await self._broadcast_payload(
+            payload,
+            event_type="theme_update",
+            exclude_self=False,
         )
-        targets = [
-            other_ctx._websocket
-            for other_ctx in self._app.active_contexts
-            if other_ctx._websocket is not None
-        ]
-        if not targets:
-            return 0
-
-        async def _send(ws: WebSocket) -> bool:
-            try:
-                await asyncio.wait_for(ws.send_json(payload), timeout=5.0)
-                return True
-            except Exception:
-                return False
-
-        results = await asyncio.gather(*(_send(ws) for ws in targets))
-        return sum(1 for ok in results if ok)
 
     async def broadcast(self, event_type: str, data: Any) -> int:
         """
@@ -1414,30 +1477,16 @@ class Context(Generic[T]):
         if not self._app:
             return 0
 
-        payload = sanitize_json_value(
-            {
-                "type": "event",
-                "eventType": event_type,
-                "data": data,
-            }
+        payload = {
+            "type": "event",
+            "eventType": event_type,
+            "data": data,
+        }
+        return await self._broadcast_payload(
+            payload,
+            event_type=event_type,
+            exclude_self=True,
         )
-        targets = [
-            other_ctx._websocket
-            for other_ctx in self._app.active_contexts
-            if other_ctx._websocket is not None and other_ctx._websocket != self._websocket
-        ]
-        if not targets:
-            return 0
-
-        async def _send(ws: WebSocket) -> bool:
-            try:
-                await asyncio.wait_for(ws.send_json(payload), timeout=5.0)
-                return True
-            except Exception:
-                return False
-
-        results = await asyncio.gather(*(_send(ws) for ws in targets))
-        return sum(1 for ok in results if ok)
 
     async def create_file_url(
         self,

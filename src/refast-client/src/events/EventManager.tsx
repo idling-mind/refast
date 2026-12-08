@@ -23,7 +23,6 @@ function isDebugEnabled(): boolean {
 // ---------------------------------------------------------------------------
 
 const CSS_VAR_NAME_RE = /^--[a-zA-Z0-9-]+$/;
-// eslint-disable-next-line no-control-regex
 const UNSAFE_CSS_VALUE_RE = /[{};<>]|\/\*|\*\/|url\s*\(|@import|expression\s*\(|[\u0000-\u001F\u007F]/i;
 
 /**
@@ -384,7 +383,6 @@ export function EventManagerProvider({
         ) => invokeCallbackRef.current(callbackId, data, eventData);
 
         const invokeHelper = (
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
           ref: any,
           eventData: Record<string, unknown> = {},
           args: unknown[] = []

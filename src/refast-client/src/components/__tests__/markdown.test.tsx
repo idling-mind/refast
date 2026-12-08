@@ -8,7 +8,7 @@ import {
   buildMarkdownSanitizeSchema,
   sanitizeMarkdownComponentProps,
   DANGEROUS_MARKDOWN_COMPONENTS,
-} from '../shadcn/typography';
+} from '../shadcn/markdown';
 import '../register-full';
 import { EventManagerProvider } from '../../events/EventManager';
 

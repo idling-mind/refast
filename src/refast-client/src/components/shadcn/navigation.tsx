@@ -2,63 +2,8 @@ import React from 'react';
 import { Command as CommandPrimitive } from 'cmdk';
 import * as NavigationMenuPrimitive from '@radix-ui/react-navigation-menu';
 import * as MenubarPrimitive from '@radix-ui/react-menubar';
-import { cn } from '../../utils';
+import { cn, sanitizeUrl } from '../../utils';
 import { Icon } from './icon';
-
-/**
- * Sanitize navigation `href` values to block `javascript:`, `vbscript:`,
- * `data:`, `blob:`, and other unsafe URL schemes.
- */
-function sanitizeNavHref(url: string | undefined, fallback = '#'): string {
-  if (typeof url !== 'string') return fallback;
-  // eslint-disable-next-line no-control-regex
-  const cleaned = url.replace(/[\u0000-\u001F\u007F]+/g, '').trim();
-  if (!cleaned) return fallback;
-
-  if (cleaned.startsWith('#') || cleaned.startsWith('?')) {
-    return cleaned;
-  }
-
-  // Block backslash protocol-relative trick (`/\evil.com`)
-  if (/^\/\\/.test(cleaned)) {
-    return fallback;
-  }
-
-  if (cleaned.startsWith('/') || cleaned.startsWith('./') || cleaned.startsWith('../')) {
-    // Allow protocol-relative // only if it resolves to http/https
-    if (cleaned.startsWith('//')) {
-      try {
-        const base = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
-        const parsed = new URL(cleaned, base);
-        return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? cleaned : fallback;
-      } catch {
-        return fallback;
-      }
-    }
-    return cleaned;
-  }
-
-  const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(cleaned);
-  if (schemeMatch) {
-    const scheme = schemeMatch[1].toLowerCase();
-    if (scheme === 'http' || scheme === 'https' || scheme === 'mailto' || scheme === 'tel') {
-      return cleaned;
-    }
-    return fallback;
-  }
-
-  // Relative path without leading slash (e.g., "docs/intro")
-  try {
-    const base = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
-    const parsed = new URL(cleaned, base);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return cleaned;
-    }
-  } catch {
-    return fallback;
-  }
-  return fallback;
-}
 
 // ============================================================================
 // Breadcrumb
@@ -163,7 +108,7 @@ export function BreadcrumbLink({
   children,
   'data-refast-id': dataRefastId,
 }: BreadcrumbLinkProps): React.ReactElement<any> {
-  const safeHref = sanitizeNavHref(href, '#');
+  const safeHref = sanitizeUrl(href, { allowMailto: true, allowTel: true, fallback: '#' });
   const resolvedRel = target === '_blank' ? 'noopener noreferrer' : rel;
 
   return (
@@ -491,7 +436,7 @@ export function NavigationMenuLink({
   children,
   'data-refast-id': dataRefastId,
 }: NavigationMenuLinkProps): React.ReactElement<any> {
-  const safeHref = sanitizeNavHref(href, '#');
+  const safeHref = sanitizeUrl(href, { allowMailto: true, allowTel: true, fallback: '#' });
   const resolvedRel = target === '_blank' ? 'noopener noreferrer' : rel;
 
   return (
@@ -616,7 +561,7 @@ export function PaginationLink({
   children,
   'data-refast-id': dataRefastId,
 }: PaginationLinkProps): React.ReactElement<any> {
-  const safeHref = sanitizeNavHref(href, '#');
+  const safeHref = sanitizeUrl(href, { allowMailto: true, allowTel: true, fallback: '#' });
   const resolvedRel = target === '_blank' ? 'noopener noreferrer' : rel;
 
   return (
@@ -667,7 +612,7 @@ export function PaginationPrevious({
   onClick,
   'data-refast-id': dataRefastId,
 }: PaginationPreviousProps): React.ReactElement<any> {
-  const safeHref = sanitizeNavHref(href, '#');
+  const safeHref = sanitizeUrl(href, { allowMailto: true, allowTel: true, fallback: '#' });
   const resolvedRel = target === '_blank' ? 'noopener noreferrer' : rel;
 
   return (
@@ -728,7 +673,7 @@ export function PaginationNext({
   onClick,
   'data-refast-id': dataRefastId,
 }: PaginationNextProps): React.ReactElement<any> {
-  const safeHref = sanitizeNavHref(href, '#');
+  const safeHref = sanitizeUrl(href, { allowMailto: true, allowTel: true, fallback: '#' });
   const resolvedRel = target === '_blank' ? 'noopener noreferrer' : rel;
 
   return (
@@ -2082,7 +2027,7 @@ export function SidebarMenuButton({
   );
 
   if (href) {
-    const safeHref = sanitizeNavHref(href, '#');
+    const safeHref = sanitizeUrl(href, { allowMailto: true, allowTel: true, fallback: '#' });
     const resolvedRel = target === '_blank' ? 'noopener noreferrer' : rel;
     return (
       <a
@@ -2277,7 +2222,7 @@ export function SidebarMenuSubButton({
   );
 
   if (href) {
-    const safeHref = sanitizeNavHref(href, '#');
+    const safeHref = sanitizeUrl(href, { allowMailto: true, allowTel: true, fallback: '#' });
     const resolvedRel = target === '_blank' ? 'noopener noreferrer' : rel;
     return (
       <a

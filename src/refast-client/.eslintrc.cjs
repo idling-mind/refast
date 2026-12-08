@@ -1,6 +1,5 @@
 module.exports = {
   root: true,
-  noInlineConfig: true,
   env: {
     browser: true,
     es2020: true,

@@ -2,11 +2,11 @@
 
 from typing import Any
 
-from refast.components.base import ChildrenType, Component
-from refast.components.shadcn.charts.base import SeriesMixin
+from refast.components.base import ChildrenType
+from refast.components.shadcn.charts.base import ChartComponent, SeriesMixin
 
 
-class RadarChart(Component):
+class RadarChart(ChartComponent):
     """
     Radar chart component.
 
@@ -57,28 +57,22 @@ class RadarChart(Component):
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
-        props: dict[str, Any] = {
-            "data": self.data,
-            "margin": self.margin,
-            "cx": self.cx,
-            "cy": self.cy,
-            "inner_radius": self.inner_radius,
-            "outer_radius": self.outer_radius,
-            "start_angle": self.start_angle,
-            "end_angle": self.end_angle,
-            **self._serialize_extra_props(),
-        }
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-            "children": self._render_children(),
-        }
+        return self._render_chart(
+            {
+                "data": self.data,
+                "margin": self.margin,
+                "cx": self.cx,
+                "cy": self.cy,
+                "inner_radius": self.inner_radius,
+                "outer_radius": self.outer_radius,
+                "start_angle": self.start_angle,
+                "end_angle": self.end_angle,
+            },
+            include_children=True,
+        )
 
 
-class Radar(SeriesMixin, Component):
+class Radar(SeriesMixin, ChartComponent):
     """
     Radar component for RadarChart.
 
@@ -127,24 +121,19 @@ class Radar(SeriesMixin, Component):
         self.stroke_width = stroke_width
 
     def render(self) -> dict[str, Any]:
-        props: dict[str, Any] = {
-            "data_key": self.data_key,
-            "fill": self.fill,
-            "fill_opacity": self.fill_opacity,
-            "stroke": self.stroke,
-            "stroke_width": self.stroke_width,
-            **self._serialize_extra_props(),
-        }
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-        }
+        return self._render_chart(
+            {
+                "data_key": self.data_key,
+                "fill": self.fill,
+                "fill_opacity": self.fill_opacity,
+                "stroke": self.stroke,
+                "stroke_width": self.stroke_width,
+            },
+            include_children=False,
+        )
 
 
-class PolarGrid(Component):
+class PolarGrid(ChartComponent):
     """Polar grid for RadarChart."""
 
     component_type: str = "PolarGrid"
@@ -166,17 +155,10 @@ class PolarGrid(Component):
         )
 
     def render(self) -> dict[str, Any]:
-        props = self._serialize_extra_props()
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-        }
+        return self._render_chart(include_children=False)
 
 
-class PolarAngleAxis(Component):
+class PolarAngleAxis(ChartComponent):
     """Polar angle axis for RadarChart."""
 
     component_type: str = "PolarAngleAxis"
@@ -204,22 +186,17 @@ class PolarAngleAxis(Component):
         self.tick = tick
 
     def render(self) -> dict[str, Any]:
-        props: dict[str, Any] = {
-            "data_key": self.data_key,
-            "type": self.type,
-            "tick": self.tick,
-            **self._serialize_extra_props(),
-        }
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-        }
+        return self._render_chart(
+            {
+                "data_key": self.data_key,
+                "type": self.type,
+                "tick": self.tick,
+            },
+            include_children=False,
+        )
 
 
-class PolarRadiusAxis(Component):
+class PolarRadiusAxis(ChartComponent):
     """Polar radius axis for RadarChart/RadialBarChart."""
 
     component_type: str = "PolarRadiusAxis"
@@ -249,17 +226,12 @@ class PolarRadiusAxis(Component):
         self.domain = domain
 
     def render(self) -> dict[str, Any]:
-        props: dict[str, Any] = {
-            "angle": self.angle,
-            "type": self.type,
-            "tick": self.tick,
-            "domain": self.domain,
-            **self._serialize_extra_props(),
-        }
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-        }
+        return self._render_chart(
+            {
+                "angle": self.angle,
+                "type": self.type,
+                "tick": self.tick,
+                "domain": self.domain,
+            },
+            include_children=False,
+        )

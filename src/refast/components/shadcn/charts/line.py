@@ -2,12 +2,12 @@
 
 from typing import Any, Literal
 
-from refast.components.base import ChildrenType, Component, serialize_action
-from refast.components.shadcn.charts.base import SeriesMixin
+from refast.components.base import ChildrenType
+from refast.components.shadcn.charts.base import ChartComponent, SeriesMixin
 from refast.context import Callback
 
 
-class LineChart(Component):
+class LineChart(ChartComponent):
     """
     Line chart component.
 
@@ -71,29 +71,23 @@ class LineChart(Component):
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
-        props: dict[str, Any] = {
-            "data": self.data,
-            "margin": self.margin,
-            "layout": self.layout,
-            "syncId": self.sync_id,
-            "syncMethod": self.sync_method,
-            "on_click": serialize_action(self.on_click),
-            "on_mouse_enter": serialize_action(self.on_mouse_enter),
-            "on_mouse_leave": serialize_action(self.on_mouse_leave),
-            "on_mouse_move": serialize_action(self.on_mouse_move),
-            **self._serialize_extra_props(),
-        }
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-            "children": self._render_children(),
-        }
+        return self._render_chart(
+            {
+                "data": self.data,
+                "margin": self.margin,
+                "layout": self.layout,
+                "syncId": self.sync_id,
+                "syncMethod": self.sync_method,
+                "on_click": self.on_click,
+                "on_mouse_enter": self.on_mouse_enter,
+                "on_mouse_leave": self.on_mouse_leave,
+                "on_mouse_move": self.on_mouse_move,
+            },
+            include_children=True,
+        )
 
 
-class Line(SeriesMixin, Component):
+class Line(SeriesMixin, ChartComponent):
     """
     Line component for LineChart.
 
@@ -186,32 +180,27 @@ class Line(SeriesMixin, Component):
         self.hide = hide
 
     def render(self) -> dict[str, Any]:
-        props: dict[str, Any] = {
-            "data_key": self.data_key,
-            "type": self.type,
-            "stroke": self.stroke,
-            "stroke_width": self.stroke_width,
-            "dot": self.dot,
-            "activeDot": self.active_dot,
-            "connectNulls": self.connect_nulls,
-            "x_axis_id": self.x_axis_id,
-            "y_axis_id": self.y_axis_id,
-            "legend_type": self.legend_type,
-            "name": self.name,
-            "unit": self.unit,
-            "label": self.line_label,
-            "stroke_dasharray": self.stroke_dasharray,
-            "isAnimationActive": self.is_animation_active,
-            "animationBegin": self.animation_begin,
-            "animation_duration": self.animation_duration,
-            "animationEasing": self.animation_easing,
-            "hide": self.hide,
-            **self._serialize_extra_props(),
-        }
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-        }
+        return self._render_chart(
+            {
+                "data_key": self.data_key,
+                "type": self.type,
+                "stroke": self.stroke,
+                "stroke_width": self.stroke_width,
+                "dot": self.dot,
+                "activeDot": self.active_dot,
+                "connectNulls": self.connect_nulls,
+                "x_axis_id": self.x_axis_id,
+                "y_axis_id": self.y_axis_id,
+                "legend_type": self.legend_type,
+                "name": self.name,
+                "unit": self.unit,
+                "label": self.line_label,
+                "stroke_dasharray": self.stroke_dasharray,
+                "isAnimationActive": self.is_animation_active,
+                "animationBegin": self.animation_begin,
+                "animation_duration": self.animation_duration,
+                "animationEasing": self.animation_easing,
+                "hide": self.hide,
+            },
+            include_children=False,
+        )

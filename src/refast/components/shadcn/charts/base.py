@@ -52,7 +52,53 @@ class SeriesMixin:
         return getattr(self, "data_key", None) or str(self.id)  # type: ignore[attr-defined]
 
 
-class ChartStyle(Component):
+class ChartComponent(Component):
+    """Base component providing shared prop serialization for Recharts components."""
+
+    def _render_chart(
+        self,
+        props: dict[str, Any] | None = None,
+        *,
+        include_children: bool = True,
+        children: list[Any] | None = None,
+    ) -> dict[str, Any]:
+        """Build a standardized rendered dict for chart components.
+
+        - Filters ``None`` values from *props*.
+        - Applies :func:`serialize_action` to action-like values (any object
+          implementing ``.serialize()``).
+        - Merges ``self._serialize_extra_props()`` (forwarding ``style``,
+          ``parent_style``, and serialized ``extra_props``).
+        - Includes ``class_name`` when non-empty.
+        - Includes ``"children"`` when ``include_children=True`` or an explicit
+          *children* list is provided.
+        """
+        serialized: dict[str, Any] = {}
+        if props:
+            for key, value in props.items():
+                if value is None:
+                    continue
+                if callable(getattr(value, "serialize", None)):
+                    serialized[key] = serialize_action(value)
+                else:
+                    serialized[key] = value
+        serialized.update(self._serialize_extra_props())
+        if self.class_name:
+            serialized["class_name"] = self.class_name
+
+        result: dict[str, Any] = {
+            "type": self.component_type,
+            "id": self.id,
+            "props": serialized,
+        }
+        if children is not None:
+            result["children"] = children
+        elif include_children:
+            result["children"] = self._render_children()
+        return result
+
+
+class ChartStyle(ChartComponent):
     """
     Style component for chart theming.
 
@@ -80,21 +126,16 @@ class ChartStyle(Component):
         self.config = config
 
     def render(self) -> dict[str, Any]:
-        props: dict[str, Any] = {
-            "id": self.id,
-            "config": {k: v.model_dump() for k, v in self.config.items()},
-            **self._serialize_extra_props(),
-        }
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-        }
+        return self._render_chart(
+            {
+                "id": self.id,
+                "config": {k: v.model_dump() for k, v in self.config.items()},
+            },
+            include_children=False,
+        )
 
 
-class ChartContainer(Component):
+class ChartContainer(ChartComponent):
     """
     Container component for charts.
 
@@ -244,13 +285,10 @@ class ChartContainer(Component):
 
     def render(self) -> dict[str, Any]:
         config = self._build_config()
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": {
+        return self._render_chart(
+            {
                 "config": {k: v.model_dump() for k, v in config.items()},
                 "class_name": self.class_name,
-                "style": self.style,
                 "width": self.width,
                 "height": self.height,
                 "min_height": self.min_height,
@@ -259,14 +297,13 @@ class ChartContainer(Component):
                 "aspect": self.aspect,
                 "debounce": self.debounce,
                 "initialDimension": self.initial_dimension,
-                "onResize": serialize_action(self.on_resize),
-                **self._serialize_extra_props(),
+                "onResize": self.on_resize,
             },
-            "children": self._render_children(),
-        }
+            include_children=True,
+        )
 
 
-class ChartTooltip(Component):
+class ChartTooltip(ChartComponent):
     """
     Tooltip component for charts.
 
@@ -313,14 +350,6 @@ class ChartTooltip(Component):
         return children
 
     def render(self) -> dict[str, Any]:
-        props: dict[str, Any] = {
-            "cursor": self.cursor,
-            "hide_label": self.hide_label,
-            "hide_indicator": self.hide_indicator,
-            **self._serialize_extra_props(),
-        }
-        if self.class_name:
-            props["class_name"] = self.class_name
         children = []
         if self.content is not None:
             children.append(
@@ -328,15 +357,17 @@ class ChartTooltip(Component):
                 if isinstance(self.content, Component)
                 else self.content
             )
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-            "children": children,
-        }
+        return self._render_chart(
+            {
+                "cursor": self.cursor,
+                "hide_label": self.hide_label,
+                "hide_indicator": self.hide_indicator,
+            },
+            children=children,
+        )
 
 
-class ChartTooltipContent(Component):
+class ChartTooltipContent(ChartComponent):
     """
     Content component for chart tooltips.
 
@@ -375,24 +406,19 @@ class ChartTooltipContent(Component):
         self.hide_indicator = hide_indicator
 
     def render(self) -> dict[str, Any]:
-        props: dict[str, Any] = {
-            "indicator": self.indicator,
-            "name_key": self.name_key,
-            "label_key": self.label_key,
-            "hide_label": self.hide_label,
-            "hide_indicator": self.hide_indicator,
-            **self._serialize_extra_props(),
-        }
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-        }
+        return self._render_chart(
+            {
+                "indicator": self.indicator,
+                "name_key": self.name_key,
+                "label_key": self.label_key,
+                "hide_label": self.hide_label,
+                "hide_indicator": self.hide_indicator,
+            },
+            include_children=False,
+        )
 
 
-class ChartLegend(Component):
+class ChartLegend(ChartComponent):
     """
     Legend component for charts.
 
@@ -432,26 +458,21 @@ class ChartLegend(Component):
         return children
 
     def render(self) -> dict[str, Any]:
-        props: dict[str, Any] = {
-            "verticalAlign": self.vertical_align,
-            "content": (
-                self._render_component(self.content)
-                if isinstance(self.content, Component)
-                else (self.content.render() if self.content else None)
-            ),
-            **self._serialize_extra_props(),
-        }
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-            "children": [],
-        }
+        rendered_content = (
+            self._render_component(self.content)
+            if isinstance(self.content, Component)
+            else (self.content.render() if self.content else None)
+        )
+        return self._render_chart(
+            {
+                "verticalAlign": self.vertical_align,
+                "content": rendered_content,
+            },
+            children=[],
+        )
 
 
-class ChartLegendContent(Component):
+class ChartLegendContent(ChartComponent):
     """Content component for chart legends."""
 
     component_type: str = "ChartLegendContent"
@@ -477,15 +498,10 @@ class ChartLegendContent(Component):
         self.hide_icon = hide_icon
 
     def render(self) -> dict[str, Any]:
-        props: dict[str, Any] = {
-            "name_key": self.name_key,
-            "hideIcon": self.hide_icon,
-            **self._serialize_extra_props(),
-        }
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-        }
+        return self._render_chart(
+            {
+                "name_key": self.name_key,
+                "hideIcon": self.hide_icon,
+            },
+            include_children=False,
+        )

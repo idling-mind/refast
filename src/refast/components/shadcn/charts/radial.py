@@ -2,10 +2,11 @@
 
 from typing import Any
 
-from refast.components.base import ChildrenType, Component
+from refast.components.base import ChildrenType
+from refast.components.shadcn.charts.base import ChartComponent
 
 
-class RadialBarChart(Component):
+class RadialBarChart(ChartComponent):
     """
     Radial bar chart component.
 
@@ -71,29 +72,23 @@ class RadialBarChart(Component):
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
-        props: dict[str, Any] = {
-            "data": self.data,
-            "margin": self.margin,
-            "cx": self.cx,
-            "cy": self.cy,
-            "inner_radius": self.inner_radius,
-            "outer_radius": self.outer_radius,
-            "bar_size": self.bar_size,
-            "start_angle": self.start_angle,
-            "end_angle": self.end_angle,
-            **self._serialize_extra_props(),
-        }
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-            "children": self._render_children(),
-        }
+        return self._render_chart(
+            {
+                "data": self.data,
+                "margin": self.margin,
+                "cx": self.cx,
+                "cy": self.cy,
+                "inner_radius": self.inner_radius,
+                "outer_radius": self.outer_radius,
+                "bar_size": self.bar_size,
+                "start_angle": self.start_angle,
+                "end_angle": self.end_angle,
+            },
+            include_children=True,
+        )
 
 
-class RadialBar(Component):
+class RadialBar(ChartComponent):
     """
     Radial bar component for RadialBarChart.
 
@@ -138,20 +133,14 @@ class RadialBar(Component):
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
-        props: dict[str, Any] = {
-            "data_key": self.data_key,
-            "minAngle": self.min_angle,
-            "background": self.background,
-            "label": self.label,
-            "cornerRadius": self.corner_radius,
-            "fill": self.fill,
-            **self._serialize_extra_props(),
-        }
-        if self.class_name:
-            props["class_name"] = self.class_name
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": props,
-            "children": self._render_children(),
-        }
+        return self._render_chart(
+            {
+                "data_key": self.data_key,
+                "minAngle": self.min_angle,
+                "background": self.background,
+                "label": self.label,
+                "cornerRadius": self.corner_radius,
+                "fill": self.fill,
+            },
+            include_children=True,
+        )

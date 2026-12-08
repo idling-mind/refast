@@ -11,6 +11,7 @@ import typing
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, PydanticSchemaGenerationError, TypeAdapter
@@ -22,6 +23,21 @@ if TYPE_CHECKING:
     from refast.context import Context
 
 logger = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=512)
+def _get_type_adapter(annotation: Any) -> TypeAdapter[Any]:
+    """Return a cached Pydantic ``TypeAdapter`` for a hashable type annotation."""
+    return TypeAdapter(annotation)
+
+
+def _get_cached_type_adapter(annotation: Any) -> TypeAdapter[Any]:
+    """Return a cached ``TypeAdapter`` with graceful fallback for unhashable annotations."""
+    try:
+        hash(annotation)
+    except TypeError:
+        return TypeAdapter(annotation)
+    return _get_type_adapter(annotation)
 
 
 def _resolve_param_annotation(
@@ -421,7 +437,7 @@ class EventManager:
                         e = replace(e, data=validated_data)
                     else:
                         try:
-                            adapter = TypeAdapter(payload_annotation)
+                            adapter = _get_cached_type_adapter(payload_annotation)
                             validated_data = adapter.validate_python(e.data)
                             e = replace(e, data=validated_data)
                         except (PydanticSchemaGenerationError, TypeError):

@@ -9,9 +9,14 @@ import {
   createFormatterFunction,
   createFieldGetterFunction,
   isEventHandlerPropKey,
+  isFormatterDescriptor,
   transformProps,
   removeNullValues,
 } from '../propTransformer';
+import {
+  createFormatterFunction as directCreateFormatterFunction,
+  isFormatterDescriptor as directIsFormatterDescriptor,
+} from '../formatterCompiler';
 import {
   registerBoundMethods,
   invokeSafeBoundMethod,
@@ -154,6 +159,11 @@ describe('Prototype pollution defense', () => {
 // ============================================================================
 
 describe('createFormatterFunction (CRIT-06)', () => {
+  it('re-exports formatterCompiler functions cleanly from propTransformer', () => {
+    expect(createFormatterFunction).toBe(directCreateFormatterFunction);
+    expect(isFormatterDescriptor).toBe(directIsFormatterDescriptor);
+  });
+
   it('supports preset tokens', () => {
     expect(createFormatterFunction('$currency')(1234.5)).toBe(
       new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' }).format(1234.5),
@@ -595,15 +605,20 @@ describe('sanitizeUrl', () => {
     }
   });
 
-  it('respects allowExternal, allowMailto, allowTel, allowHash, and allowBlob options', () => {
+  it('respects allowExternal, allowProtocolRelative, allowMailto, allowTel, allowHash, and allowBlob options', () => {
     expect(sanitizeUrl('https://evil.example/phish', { allowExternal: false })).toBe('');
     expect(sanitizeUrl('//evil.example/phish', { allowExternal: false })).toBe('');
+    expect(sanitizeUrl('//evil.example/phish', { allowExternal: true })).toBe('');
     expect(sanitizeUrl('/\\evil.example/phish', { allowExternal: false })).toBe('');
+    expect(sanitizeUrl('/\\evil.example/phish', { allowExternal: true, allowProtocolRelative: true })).toBe('');
     expect(sanitizeUrl('/local/route', { allowExternal: false })).toBe('/local/route');
 
-    expect(sanitizeUrl('//cdn.example.com/app', { allowExternal: true })).toBe(
-      '//cdn.example.com/app',
-    );
+    expect(
+      sanitizeUrl('//cdn.example.com/app', { allowExternal: true, allowProtocolRelative: true }),
+    ).toBe('//cdn.example.com/app');
+    expect(
+      sanitizeUrl('//cdn.example.com/app', { allowExternal: false, allowProtocolRelative: true }),
+    ).toBe('');
     expect(sanitizeUrl('mailto:a@b.com', { allowMailto: false })).toBe('');
     expect(sanitizeUrl('tel:+123', { allowTel: false })).toBe('');
     expect(sanitizeUrl('#top', { allowHash: false })).toBe('');

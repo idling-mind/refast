@@ -33,7 +33,6 @@ from __future__ import annotations
 import secrets
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
-from urllib.parse import urlsplit
 
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import HTTPConnection, Request
@@ -41,6 +40,8 @@ from starlette.responses import Response
 
 from refast.security.csp import ContentSecurityPolicy
 from refast.security.csrf import CSRFConfig, CSRFProtection
+from refast.security.origin import normalize_origin as _normalize_origin  # noqa: F401
+from refast.security.origin import validate_websocket_origin
 from refast.security.rate_limit import (
     IPNetwork,
     RateLimiter,
@@ -52,37 +53,6 @@ if TYPE_CHECKING:
     from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 _MAX_CSRF_FORM_BODY_BYTES = 65_536
-
-
-def _normalize_origin(origin: str, *, allow_trailing_slash: bool = False) -> str | None:
-    """Normalize an HTTP/HTTPS origin to ``scheme://host[:port]`` or return None if invalid."""
-    if not isinstance(origin, str):
-        return None
-    raw = origin.strip()
-    if not raw or raw.lower() == "null":
-        return None
-    if allow_trailing_slash and raw.endswith("/"):
-        raw = raw[:-1]
-
-    parsed = urlsplit(raw)
-    scheme = parsed.scheme.lower()
-    if scheme not in ("http", "https"):
-        return None
-    if parsed.path or parsed.query or parsed.fragment or parsed.username or parsed.password:
-        return None
-    hostname = parsed.hostname
-    if not hostname:
-        return None
-
-    try:
-        port = parsed.port
-    except ValueError:
-        return None
-
-    host_str = f"[{hostname.lower()}]" if ":" in hostname else hostname.lower()
-    if port is None or (scheme == "http" and port == 80) or (scheme == "https" and port == 443):
-        return f"{scheme}://{host_str}"
-    return f"{scheme}://{host_str}:{port}"
 
 
 def _is_path_exempt(path: str, exempt_paths: frozenset[str]) -> bool:
@@ -203,15 +173,6 @@ class SecurityMiddleware:
         self.allowed_origins: list[str] | None = (
             list(allowed_origins) if allowed_origins is not None else None
         )
-        self._allow_all_origins: bool = (
-            self.allowed_origins is not None and "*" in self.allowed_origins
-        )
-        self._normalized_allowed_origins: frozenset[str] = frozenset(
-            norm
-            for o in (self.allowed_origins or ())
-            if o != "*"
-            and (norm := _normalize_origin(o, allow_trailing_slash=True)) is not None
-        )
         self.require_ws_origin = require_ws_origin
 
     def _build_default_csp(self, nonce: str | None = None) -> ContentSecurityPolicy:
@@ -249,27 +210,13 @@ class SecurityMiddleware:
 
     def _is_ws_origin_allowed(self, scope: Scope) -> bool:
         """Validate WebSocket ``Origin`` header against ``allowed_origins`` or same-origin."""
-        if self._allow_all_origins:
-            return True
-
-        headers = Headers(scope=scope)
-        origin = headers.get("origin")
-        if origin is None:
-            return not self.require_ws_origin
-
-        normalized_origin = _normalize_origin(origin)
-        if normalized_origin is None:
-            return False
-
-        if self.allowed_origins is not None:
-            return normalized_origin in self._normalized_allowed_origins
-
-        host = headers.get("host")
-        if not host:
-            return False
         expected_scheme = "https" if self._is_https(scope) else "http"
-        expected_origin = _normalize_origin(f"{expected_scheme}://{host}")
-        return expected_origin is not None and normalized_origin == expected_origin
+        return validate_websocket_origin(
+            Headers(scope=scope),
+            self.allowed_origins,
+            require_origin=self.require_ws_origin,
+            scheme=expected_scheme,
+        )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """ASGI entry point supporting both ``http`` and ``websocket`` scopes."""

@@ -99,14 +99,12 @@ describe('HIGH-13: WebSocketClient & useWebSocket resilience', () => {
   beforeEach(() => {
     MockWebSocket.instances = [];
     vi.useFakeTimers();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (globalThis as any).WebSocket = MockWebSocket;
   });
 
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (globalThis as any).WebSocket = OriginalWebSocket;
   });
 
@@ -471,7 +469,6 @@ describe('CRIT-06: Safe bound_method_call allowlist & ConnectionStatus', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const onDisconnectFn = vi.fn();
     const pwned = vi.fn();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (window as any).__PWNED__ = pwned;
 
     const appDiv = document.createElement('div');
@@ -504,7 +501,6 @@ describe('CRIT-06: Safe bound_method_call allowlist & ConnectionStatus', () => {
       expect.stringContaining('Refusing to evaluate raw jsFunction string')
     );
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     delete (window as any).__PWNED__;
     vi.useRealTimers();
   });

@@ -8,6 +8,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from refast.events.stream import EventStream, WebSocketConnection
 from refast.events.types import Event
+from refast.utils.json_safe import sanitize_json_value
 
 logger = logging.getLogger(__name__)
 
@@ -20,14 +21,17 @@ class BroadcastMessage:
     Attributes:
         channel: The channel to broadcast to (empty for all)
         event_type: The type of event
-        data: The event data
+        data: The event data (or full wire payload when ``raw_payload=True``)
         exclude_session: Session ID to exclude from broadcast
+        raw_payload: When True, deliver ``data`` verbatim over WebSocket instead of
+            wrapping in an :class:`Event` envelope.
     """
 
     channel: str
     event_type: str
     data: dict[str, Any]
     exclude_session: str | None = None
+    raw_payload: bool = False
 
 
 @runtime_checkable
@@ -177,16 +181,58 @@ class BroadcastManager:
 
         return count
 
+    async def _fanout_payload(
+        self,
+        connections: list[WebSocketConnection],
+        payload: dict[str, Any],
+        *,
+        session_id: str | None = None,
+    ) -> int:
+        """Send raw *payload* concurrently to *connections* and evict failed/stalled ones."""
+        if not connections:
+            return 0
+
+        safe_payload = sanitize_json_value(payload)
+        semaphore = asyncio.Semaphore(self.max_concurrent_sends)
+
+        async def _deliver(conn: WebSocketConnection) -> bool:
+            async with semaphore:
+                try:
+                    return await asyncio.wait_for(
+                        conn.send(safe_payload),
+                        timeout=self.send_timeout,
+                    )
+                except TimeoutError:
+                    logger.warning(
+                        f"Timed out broadcasting to connection {conn.id} after {self.send_timeout}s"
+                    )
+                    conn.connected = False
+                    return False
+
+        results = await asyncio.gather(
+            *(_deliver(conn) for conn in connections),
+            return_exceptions=True,
+        )
+
+        count = 0
+        for conn, result in zip(connections, results):
+            if result is True:
+                count += 1
+            else:
+                if isinstance(result, BaseException):
+                    logger.error(f"Error broadcasting to connection {conn.id}: {result}")
+                if self.stream is not None:
+                    self.stream.evict_connection(conn, session_id=session_id)
+                else:
+                    conn.connected = False
+
+        return count
+
     async def _deliver_local(self, message: BroadcastMessage) -> int:
         """Deliver *message* to local stream connections without re-publishing to Pub/Sub."""
         if not self.stream:
             return 0
 
-        event = Event(
-            type=message.event_type,
-            data=message.data,
-            source="server",
-        )
         snapshot = list(self.stream._connections.values())
         targets = [
             conn
@@ -194,7 +240,61 @@ class BroadcastManager:
             if not (message.exclude_session and conn.session_id == message.exclude_session)
             and (not message.channel or conn.is_subscribed(message.channel))
         ]
+        if message.raw_payload:
+            return await self._fanout_payload(targets, message.data)
+
+        event = Event(
+            type=message.event_type,
+            data=message.data,
+            source="server",
+        )
         return await self._fanout_event(targets, event)
+
+    async def broadcast_raw(
+        self,
+        payload: dict[str, Any],
+        *,
+        event_type: str = "",
+        channel: str = "",
+        exclude_session: str | None = None,
+        exclude_connection_id: str | None = None,
+        exclude_websocket: Any = None,
+    ) -> int:
+        """Broadcast a raw JSON wire payload to local connections and optional Pub/Sub.
+
+        Used by :meth:`Context.broadcast` and :meth:`Context.broadcast_theme` so
+        protocol envelopes (``{"type": "event", ...}`` and ``{"type": "theme_update", ...}``)
+        share EventStream fanout/eviction and cross-worker Pub/Sub delivery.
+        """
+        if not self.stream and self.pubsub is None:
+            return 0
+
+        safe_payload = sanitize_json_value(payload)
+        count = 0
+        if self.stream:
+            snapshot = list(self.stream._connections.values())
+            targets = [
+                conn
+                for conn in snapshot
+                if not (exclude_session and conn.session_id == exclude_session)
+                and not (exclude_connection_id and conn.id == exclude_connection_id)
+                and not (exclude_websocket is not None and conn.websocket == exclude_websocket)
+                and (not channel or conn.is_subscribed(channel))
+            ]
+            count = await self._fanout_payload(targets, safe_payload)
+
+        if self.pubsub is not None:
+            await self.pubsub.publish(
+                BroadcastMessage(
+                    channel=channel,
+                    event_type=event_type or str(safe_payload.get("type", "")),
+                    data=safe_payload,
+                    exclude_session=exclude_session,
+                    raw_payload=True,
+                )
+            )
+
+        return count
 
     async def broadcast(
         self,

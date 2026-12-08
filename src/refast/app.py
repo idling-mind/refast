@@ -11,7 +11,9 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from fastapi import APIRouter, FastAPI, WebSocket
 
+from refast.events.broadcast import BroadcastManager, PubSubBackend
 from refast.events.manager import EventManager
+from refast.events.stream import EventStream
 from refast.router import RefastRouter
 from refast.theme.theme import Theme
 from refast.utils.temp_file_store import MemoryFileStore, TempFileStore
@@ -119,6 +121,7 @@ class RefastApp:
         ws_auth_hook: Callable[[WebSocket], Awaitable[bool] | bool] | None = None,
         max_ws_message_bytes: int = 1_048_576,
         max_concurrent_callbacks: int = 32,
+        pubsub: PubSubBackend | None = None,
     ):
         if client_mode not in ("full", "core"):
             raise ValueError("client_mode must be 'full' or 'core'")
@@ -164,6 +167,8 @@ class RefastApp:
         # Entries: (compiled_pattern, param_types_dict, handler)
         self._page_patterns: list[tuple[re.Pattern[str], dict[str, type], Callable]] = []
         self.events = EventManager(app=self)
+        self.event_stream = EventStream(app=self, allowed_origins=self.allowed_origins)
+        self.broadcaster = BroadcastManager(stream=self.event_stream, pubsub=pubsub)
         self._client_allowed_events: set[str] = set()
         self._router: RefastRouter | None = None
         self._extensions: dict[str, Extension] = {}

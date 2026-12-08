@@ -71,7 +71,7 @@ jobs:
 
   test-e2e:
     name: E2E (Playwright Live Browser)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [test-frontend, test-backend]
 
     steps:

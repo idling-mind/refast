@@ -73,21 +73,23 @@ async def update_value():
         for ctx in ui.active_contexts:
             if ctx.store.local.get("refresh", "off") == "off":
                 continue
-            if not ctx.store.local.get("counter"):
-                ctx.store.local["counter"] = 0
-            if not ctx.store.local.get("prefix"):
-                ctx.store.local["prefix"] = "Hello"
-            await ctx.replace(
-                "hello-text",
-                Text(
-                    f"{ctx.store.local.get('prefix')} {ctx.store.local.get('counter')}",
-                    id="hello-text",
-                    size="xl",
-                    weight="bold",
-                ),
-            )
-            print(ctx.store.local["counter"])
-            ctx.store.local["counter"] += 1
+            try:
+                if ctx.store.local.get("counter") is None:
+                    ctx.store.local["counter"] = 0
+                if not ctx.store.local.get("prefix"):
+                    ctx.store.local["prefix"] = "Hello"
+                ctx.store.local["counter"] = int(ctx.store.local["counter"]) + 1
+                await ctx.replace(
+                    "hello-text",
+                    Text(
+                        f"{ctx.store.local.get('prefix')} {ctx.store.local.get('counter')}",
+                        id="hello-text",
+                        class_name="text-xl font-bold",
+                    ),
+                )
+                print(ctx.store.local["counter"])
+            except Exception as exc:
+                print(f"Skipping disconnected context during periodic update: {exc}")
         await asyncio.sleep(5)
 
 

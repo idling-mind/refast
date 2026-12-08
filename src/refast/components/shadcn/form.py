@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from refast.components.base import ChildrenType, Component
+from refast.components.base import ChildrenType, Component, serialize_action
 
 
 class Form(Component):
@@ -70,7 +70,7 @@ class Form(Component):
         }
 
         if self.on_submit:
-            props["on_submit"] = self.on_submit.serialize()
+            props["on_submit"] = serialize_action(self.on_submit)
 
         return {
             "type": self.component_type,

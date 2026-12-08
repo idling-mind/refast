@@ -8,10 +8,114 @@ import { componentRegistry } from '../registry';
 import { refastBus } from '../../utils/eventBus';
 
 /**
+ * Sanitize a URL for `href` attributes.
+ * Blocks `javascript:`, `vbscript:`, `data:`, `blob:`, control characters,
+ * and backslash protocol-relative bypasses (`/\evil.com`).
+ */
+export function sanitizeHref(url: string | undefined, fallback: string): string;
+export function sanitizeHref(url: string | undefined, fallback?: undefined): string | undefined;
+export function sanitizeHref(url: string | undefined, fallback?: string): string | undefined {
+  if (typeof url !== 'string') return fallback;
+  // eslint-disable-next-line no-control-regex
+  const cleaned = url.replace(/[\u0000-\u001F\u007F]+/g, '').trim();
+  if (!cleaned) return fallback;
+
+  if (cleaned.startsWith('#') || cleaned.startsWith('?')) {
+    return cleaned;
+  }
+
+  // Block backslash protocol-relative bypass (`/\evil.com`)
+  if (/^\/\\/.test(cleaned)) {
+    return fallback;
+  }
+
+  if (cleaned.startsWith('/') || cleaned.startsWith('./') || cleaned.startsWith('../')) {
+    if (cleaned.startsWith('//')) {
+      try {
+        const base = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+        const parsed = new URL(cleaned, base);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? cleaned : fallback;
+      } catch {
+        return fallback;
+      }
+    }
+    return cleaned;
+  }
+
+  const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(cleaned);
+  if (schemeMatch) {
+    const scheme = schemeMatch[1].toLowerCase();
+    if (scheme === 'http' || scheme === 'https' || scheme === 'mailto' || scheme === 'tel') {
+      return cleaned;
+    }
+    return fallback;
+  }
+
+  // Relative path without leading slash
+  try {
+    const base = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+    const parsed = new URL(cleaned, base);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return cleaned;
+    }
+  } catch {
+    return fallback;
+  }
+  return fallback;
+}
+
+/**
+ * Validate a CSS color value to prevent CSS/style injection (no `;`, `{`, `}`, `url(`, etc.).
+ */
+export function isSafeCssColor(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 128) return false;
+
+  // Reject characters or functions that can break out of CSS property values or load external resources
+  if (/[;{}\\'"<>]/.test(trimmed)) return false;
+  if (/(?:url|expression|import|javascript)\s*\(/i.test(trimmed)) return false;
+  if (/@import/i.test(trimmed)) return false;
+  if (!/^[a-zA-Z0-9#(),.%\s/_+-]+$/.test(trimmed)) return false;
+
+  // Verify balanced parentheses
+  let depth = 0;
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      depth--;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0;
+}
+
+/**
  * Internal copy-to-clipboard button shown on hover over code blocks.
  */
 function CopyButton({ text }: { text: string }): React.ReactElement<any> {
   const [status, setStatus] = React.useState<'idle' | 'copied' | 'error'>('idle');
+  const timeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      if (timeoutRef.current !== null) {
+        clearTimeout(timeoutRef.current);
+        timeoutRef.current = null;
+      }
+    };
+  }, []);
+
+  const scheduleReset = () => {
+    if (timeoutRef.current !== null) {
+      clearTimeout(timeoutRef.current);
+    }
+    timeoutRef.current = setTimeout(() => {
+      setStatus('idle');
+      timeoutRef.current = null;
+    }, 2000);
+  };
 
   const handleCopy = async () => {
     // navigator.clipboard requires a secure context (HTTPS / localhost).
@@ -36,10 +140,10 @@ function CopyButton({ text }: { text: string }): React.ReactElement<any> {
         throw new Error('copy failed');
       }
       setStatus('copied');
-      setTimeout(() => setStatus('idle'), 2000);
+      scheduleReset();
     } catch {
       setStatus('error');
-      setTimeout(() => setStatus('idle'), 2000);
+      scheduleReset();
     }
   };
 
@@ -117,7 +221,7 @@ export function Heading({
   style,
   'data-refast-id': dataRefastId,
 }: HeadingProps): React.ReactElement<any> {
-  const sizeClasses = {
+  const sizeClasses: Record<1 | 2 | 3 | 4 | 5 | 6, string> = {
     1: 'scroll-m-20 text-4xl font-bold tracking-tight',
     2: 'scroll-m-20 text-3xl font-semibold tracking-tight',
     3: 'scroll-m-20 text-2xl font-semibold tracking-tight',
@@ -126,12 +230,16 @@ export function Heading({
     6: 'scroll-m-20 text-base font-semibold tracking-tight',
   };
 
-  const Tag = `h${level}` as keyof JSX.IntrinsicElements;
+  const rawLevel =
+    typeof level === 'number' && Number.isFinite(level) ? Math.round(level) : 1;
+  const safeLevel = Math.min(Math.max(rawLevel, 1), 6) as 1 | 2 | 3 | 4 | 5 | 6;
+
+  const Tag = `h${safeLevel}` as keyof JSX.IntrinsicElements;
 
   return (
     <Tag
       id={id}
-      className={cn(sizeClasses[level], className)}
+      className={cn(sizeClasses[safeLevel], className)}
       style={style}
       data-refast-id={dataRefastId}
     >
@@ -208,12 +316,17 @@ export function Link({
   style,
   'data-refast-id': dataRefastId,
 }: LinkProps): React.ReactElement<any> {
+  const safeHref = sanitizeHref(href, '#');
+  const resolvedTarget = external ? '_blank' : target;
+  const resolvedRel =
+    external || resolvedTarget === '_blank' ? 'noopener noreferrer' : undefined;
+
   return (
     <a
       id={id}
-      href={href}
-      target={external ? '_blank' : target}
-      rel={external ? 'noopener noreferrer' : undefined}
+      href={safeHref}
+      target={resolvedTarget}
+      rel={resolvedRel}
       onClick={onClick}
       className={cn(
         variant === 'default' && 'font-medium text-primary px-2 hover:bg-accent',
@@ -296,21 +409,20 @@ function _loadSyntaxHighlighter(): Promise<void> {
       };
       _shListeners.forEach((fn) => fn());
     } catch (error) {
+      _shPromise = null;
       console.error('Failed to load syntax highlighter:', error);
     }
   })();
   return _shPromise;
 }
 
-// Kick off loading as soon as this module is imported so the chunks are
-// in-flight before any Code component is rendered.
-_loadSyntaxHighlighter();
-
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type _MarkdownCache = {
   ReactMarkdown: React.ComponentType<any>;
   remarkGfm: any;
   rehypeRaw: any;
+  rehypeSanitize: any;
+  defaultSchema: any;
 };
 
 let _markdownCache: _MarkdownCache | null = null;
@@ -321,28 +433,27 @@ function _loadMarkdownLibraries(): Promise<void> {
   if (_markdownPromise) return _markdownPromise;
   _markdownPromise = (async () => {
     try {
-      const [reactMarkdownModule, remarkGfmModule, rehypeRawModule] = await Promise.all([
-        import('react-markdown'),
-        import('remark-gfm'),
-        import('rehype-raw'),
-      ]);
+      const [reactMarkdownModule, remarkGfmModule, rehypeRawModule, rehypeSanitizeModule] =
+        await Promise.all([
+          import('react-markdown'),
+          import('remark-gfm'),
+          import('rehype-raw'),
+          import('rehype-sanitize'),
+        ]);
       _markdownCache = {
         ReactMarkdown: reactMarkdownModule.default as React.ComponentType<any>,
         remarkGfm: remarkGfmModule.default,
         rehypeRaw: rehypeRawModule.default,
+        rehypeSanitize: rehypeSanitizeModule.default,
+        defaultSchema: rehypeSanitizeModule.defaultSchema,
       };
       _markdownListeners.forEach((fn) => fn());
     } catch (error) {
+      _markdownPromise = null;
       console.error('Failed to load markdown libraries:', error);
     }
   })();
   return _markdownPromise;
-}
-
-// Preloaded on import (except during testing to prevent startup slowdowns)
-const isTestEnv = typeof (globalThis as any).process !== 'undefined' && (globalThis as any).process.env?.NODE_ENV === 'test';
-if (!isTestEnv) {
-  _loadMarkdownLibraries();
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -366,6 +477,7 @@ function _loadLatexLibraries(): Promise<void> {
       };
       _latexListeners.forEach((fn) => fn());
     } catch (error) {
+      _latexPromise = null;
       console.error('Failed to load LaTeX plugins:', error);
     }
   })();
@@ -561,15 +673,20 @@ export function BlockQuote({
   'data-refast-id': dataRefastId,
 }: BlockQuoteProps): React.ReactElement<any> {
   const isNamed = NAMED_COLORS.has(color);
-  const namedClasses = isNamed ? namedColorClasses[color as BlockQuoteColor] : null;
+  const safeCustomColor = !isNamed && isSafeCssColor(color) ? color.trim() : null;
+  const namedClasses = isNamed
+    ? namedColorClasses[color as BlockQuoteColor]
+    : !safeCustomColor
+      ? namedColorClasses.default
+      : null;
 
-  // For generic/arbitrary CSS colors build inline styles
-  const genericStyle: React.CSSProperties = isNamed
-    ? {}
-    : {
-        borderColor: color,
-        backgroundColor: `color-mix(in srgb, ${color} 12%, transparent)`,
-      };
+  // For validated custom CSS colors build inline styles
+  const genericStyle: React.CSSProperties = safeCustomColor
+    ? {
+        borderColor: safeCustomColor,
+        backgroundColor: `color-mix(in srgb, ${safeCustomColor} 12%, transparent)`,
+      }
+    : {};
 
   return (
     <blockquote
@@ -588,7 +705,7 @@ export function BlockQuote({
             'mb-1',
             namedClasses ? namedClasses.iconColor : ''
           )}
-          style={!isNamed ? { color } : undefined}
+          style={safeCustomColor ? { color: safeCustomColor } : undefined}
         >
           <Icon name={icon} size={iconSize} />
         </div>
@@ -724,29 +841,40 @@ interface MermaidDiagramProps {
   theme: 'light' | 'dark';
 }
 
-function MermaidDiagram({ code, theme }: MermaidDiagramProps) {
+export function MermaidDiagram({ code, theme }: MermaidDiagramProps) {
   const [svg, setSvg] = React.useState<string>('');
   const [error, setError] = React.useState<string>('');
   const [loading, setLoading] = React.useState(true);
 
   React.useEffect(() => {
     let cancelled = false;
+    setError('');
+    setLoading(true);
 
     const renderDiagram = async () => {
       try {
-        const mermaidModule = await import('mermaid');
+        const [mermaidModule, dompurifyModule] = await Promise.all([
+          import('mermaid'),
+          import('dompurify'),
+        ]);
         const mermaidLib = mermaidModule.default;
+        const DOMPurify = dompurifyModule.default;
 
         mermaidLib.initialize({
           startOnLoad: false,
+          securityLevel: 'strict',
           theme: theme === 'dark' ? 'dark' : 'default',
         });
 
         const uniqueId = `mermaid-${Math.random().toString(36).slice(2)}`;
         const { svg: renderedSvg } = await mermaidLib.render(uniqueId, code);
+        const sanitizedSvg = DOMPurify.sanitize(renderedSvg, {
+          USE_PROFILES: { svg: true, svgFilters: true },
+        });
 
         if (!cancelled) {
-          setSvg(renderedSvg);
+          setSvg(sanitizedSvg);
+          setError('');
           setLoading(false);
         }
       } catch (err) {
@@ -782,12 +910,304 @@ function MermaidDiagram({ code, theme }: MermaidDiagramProps) {
   return (
     <div
       className="flex justify-center overflow-auto py-4"
-      // The SVG comes from Mermaid (trusted local renderer), not user input
+      // Sanitized with DOMPurify SVG profile + Mermaid securityLevel: 'strict'
       // eslint-disable-next-line react/no-danger
       dangerouslySetInnerHTML={{ __html: svg }}
     />
   );
 }
+
+/**
+ * Components that must NEVER be instantiated from raw Markdown markup
+ * (even if registered in componentRegistry or passed via `allowedComponents`).
+ */
+export const DANGEROUS_MARKDOWN_COMPONENTS = new Set<string>([
+  'iframe',
+  'form',
+  'timer',
+  'keyboardshortcut',
+  'fileuploader',
+  'connectionstatus',
+  'charttooltip',
+  'chartlegend',
+  'script',
+  'style',
+  'object',
+  'embed',
+  'base',
+  'meta',
+  'link',
+  'markdown',
+  'mermaid',
+]);
+
+/**
+ * HTML tags that must always be stripped (including their contents) by rehype-sanitize.
+ */
+const ALWAYS_STRIPPED_TAGS = [
+  'script',
+  'style',
+  'iframe',
+  'object',
+  'embed',
+  'form',
+  'base',
+  'meta',
+  'link',
+  'template',
+  'svg',
+  'math',
+  'noscript',
+];
+
+const ALWAYS_STRIPPED_TAG_SET = new Set<string>(ALWAYS_STRIPPED_TAGS);
+
+/**
+ * Minimal safe Markdown-generated HAST tags permitted when `allowHtml === false`
+ * (excludes raw HTML tags such as `details`, `summary`, `svg`, `script`, `iframe`, `style`, etc.).
+ */
+const SAFE_MARKDOWN_ONLY_TAGS = [
+  'p',
+  'br',
+  'hr',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'strong',
+  'em',
+  'del',
+  's',
+  'ul',
+  'ol',
+  'li',
+  'blockquote',
+  'pre',
+  'code',
+  'a',
+  'img',
+  'table',
+  'thead',
+  'tbody',
+  'tfoot',
+  'tr',
+  'th',
+  'td',
+  'input',
+  'span',
+  'div',
+  'sup',
+  'sub',
+  'section',
+];
+
+/**
+ * Safe attributes permitted on custom Refast components embedded in Markdown.
+ */
+const SAFE_CUSTOM_COMPONENT_ATTRS = [
+  'className',
+  'variant',
+  'size',
+  'title',
+  'description',
+  'label',
+  'value',
+  'placeholder',
+  'disabled',
+  'icon',
+  'color',
+  'align',
+  'orientation',
+  'level',
+  'ordered',
+  'inline',
+  'language',
+  'code',
+  'cite',
+  'type',
+  'status',
+  'href',
+  'target',
+  'external',
+  'width',
+  'height',
+  'ratio',
+  'columns',
+  'gap',
+  'padding',
+  'open',
+  'defaultOpen',
+  'defaultValue',
+  'alt',
+  'src',
+  'dataBuilding',
+  'data-building',
+  'data*',
+];
+
+const FORBIDDEN_COMPONENT_PROP_NAMES = new Set<string>([
+  'formatter',
+  'tickformatter',
+  'tick_formatter',
+  'labelformatter',
+  'label_formatter',
+  'srcdoc',
+  'src_doc',
+  'dangerouslysetinnerhtml',
+  'dangerously_set_inner_html',
+  'jsfunction',
+  'js_function',
+  'boundmethod',
+  'bound_method',
+  '__proto__',
+  'constructor',
+  'prototype',
+  'node',
+]);
+
+/**
+ * Strip dangerous props before passing Markdown-derived attributes into `<ComponentRenderer>`.
+ */
+export function sanitizeMarkdownComponentProps(
+  props: Record<string, unknown>
+): Record<string, unknown> {
+  const safe: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(props)) {
+    const lowerKey = key.toLowerCase();
+    // Block all event handler props (onclick, onClick, onerror, on_click, etc.)
+    if (lowerKey.startsWith('on')) continue;
+    // Block explicitly dangerous / code-execution / prototype props
+    if (FORBIDDEN_COMPONENT_PROP_NAMES.has(lowerKey)) continue;
+    // Block forged Refast action/callback/jsFunction objects
+    if (value && typeof value === 'object') {
+      const obj = value as Record<string, unknown>;
+      if (
+        'jsFunction' in obj ||
+        'js_function' in obj ||
+        'boundMethod' in obj ||
+        'bound_method' in obj ||
+        'callbackId' in obj ||
+        'callback_id' in obj ||
+        'actionType' in obj
+      ) {
+        continue;
+      }
+    }
+    if (lowerKey === 'href' && typeof value === 'string') {
+      safe[key] = sanitizeHref(value, '#');
+      continue;
+    }
+    if (lowerKey === 'src' && typeof value === 'string') {
+      const safeSrc = sanitizeHref(value, undefined);
+      if (safeSrc) safe[key] = safeSrc;
+      continue;
+    }
+    safe[key] = value;
+  }
+  return safe;
+}
+
+/**
+ * Build a strict `rehype-sanitize` schema based on `defaultSchema`.
+ * Always strips `<script>`, `<style>`, `<iframe>`, `<object>`, `<embed>`, `<form>`,
+ * `<base>`, `<meta>`, `<link>`, `<svg>`, all `on*` attributes, and unsafe URL protocols.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function buildMarkdownSanitizeSchema(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  baseSchema: any,
+  allowHtml: boolean,
+  allowedCustomTagNames: string[]
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+): any {
+  const safeCustomLower = Array.from(
+    new Set(
+      [...allowedCustomTagNames, 'custom-component']
+        .map((name) => name.toLowerCase())
+        .filter((name) => !DANGEROUS_MARKDOWN_COMPONENTS.has(name) && !ALWAYS_STRIPPED_TAG_SET.has(name))
+    )
+  );
+
+  const baseTags: string[] = allowHtml
+    ? ((baseSchema?.tagNames as string[] | undefined) ?? SAFE_MARKDOWN_ONLY_TAGS).filter(
+        (tag) => !ALWAYS_STRIPPED_TAG_SET.has(tag.toLowerCase())
+      )
+    : SAFE_MARKDOWN_ONLY_TAGS;
+
+  const tagNames = Array.from(new Set([...baseTags, ...safeCustomLower]));
+
+  // Clone attributes and remove form-action attributes from global '*'
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const baseAttributes: Record<string, any[]> = { ...(baseSchema?.attributes ?? {}) };
+  if (Array.isArray(baseAttributes['*'])) {
+    const blockedGlobalAttrs = new Set(['action', 'method', 'enctype', 'formaction', 'style']);
+    baseAttributes['*'] = baseAttributes['*'].filter((attr) => {
+      const attrName = Array.isArray(attr) ? String(attr[0]) : String(attr);
+      const lower = attrName.toLowerCase();
+      return !lower.startsWith('on') && !blockedGlobalAttrs.has(lower);
+    });
+  }
+
+  for (const tag of safeCustomLower) {
+    // Keep GFM checkbox restrictions intact for 'input'
+    if (tag === 'input') continue;
+    const existing = Array.isArray(baseAttributes[tag]) ? baseAttributes[tag] : [];
+    baseAttributes[tag] = Array.from(new Set([...existing, ...SAFE_CUSTOM_COMPONENT_ATTRS]));
+  }
+
+  return {
+    ...baseSchema,
+    strip: ALWAYS_STRIPPED_TAGS,
+    tagNames,
+    attributes: baseAttributes,
+    protocols: {
+      cite: ['http', 'https'],
+      href: ['http', 'https', 'mailto'],
+      longDesc: ['http', 'https'],
+      src: ['http', 'https'],
+    },
+  };
+}
+
+// Cache stable component wrappers per Refast component name so theme changes
+// or lazy chunk loads never unmount/remount embedded custom components.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const _customTagWrapperCache = new Map<string, React.ComponentType<any>>();
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function getCustomTagWrapper(name: string): React.ComponentType<any> {
+  let wrapper = _customTagWrapperCache.get(name);
+  if (!wrapper) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    wrapper = function MarkdownCustomComponent({ children, ...props }: Record<string, any>) {
+      const isBuilding = props['data-building'] === 'true' || props['dataBuilding'] === 'true';
+      if (isBuilding) {
+        return <ComponentBuildingIndicator name={name}>{children}</ComponentBuildingIndicator>;
+      }
+
+      const safeProps = sanitizeMarkdownComponentProps(props);
+      const tree = {
+        type: name,
+        props: safeProps,
+        children: React.Children.toArray(children),
+      };
+
+      return <ComponentRenderer tree={tree as any} />;
+    };
+    wrapper.displayName = `MarkdownCustom(${name})`;
+    _customTagWrapperCache.set(name, wrapper);
+  }
+  return wrapper;
+}
+
+const KATEX_SAFE_OPTIONS = {
+  trust: false,
+  maxSize: 20,
+  maxExpand: 200,
+  strict: false,
+};
 
 interface MarkdownProps {
   id?: string;
@@ -795,6 +1215,8 @@ interface MarkdownProps {
   style?: React.CSSProperties;
   content: string;
   allowHtml?: boolean;
+  /** Optional explicit allowlist of Refast component names permitted inside Markdown. */
+  allowedComponents?: string[];
   /** Enable Mermaid diagram rendering in fenced ```mermaid blocks. Loaded on demand. */
   enableMermaid?: boolean;
   /** Enable LaTeX / KaTeX math rendering ($…$ and $$…$$). Loaded on demand. */
@@ -814,6 +1236,7 @@ export function Markdown({
   style,
   content,
   allowHtml = false,
+  allowedComponents,
   enableMermaid = false,
   enableLatex = false,
   customComponents,
@@ -836,7 +1259,13 @@ export function Markdown({
     return () => { _markdownListeners.delete(notify); };
   }, [mdCache]);
 
+  const hasFencedCode = React.useMemo(
+    () => typeof content === 'string' && /(?:^|\n) {0,3}(?:```|~~~)/.test(content),
+    [content]
+  );
+
   React.useEffect(() => {
+    if (!hasFencedCode) return;
     if (_shCache) {
       if (!highlighter) setHighlighter(_shCache);
       return;
@@ -845,7 +1274,7 @@ export function Markdown({
     _shListeners.add(notify);
     _loadSyntaxHighlighter();
     return () => { _shListeners.delete(notify); };
-  }, [highlighter]);
+  }, [hasFencedCode, highlighter]);
 
   React.useEffect(() => {
     if (!enableLatex) return;
@@ -862,6 +1291,8 @@ export function Markdown({
   const ReactMarkdown = mdCache?.ReactMarkdown || null;
   const remarkGfm = mdCache?.remarkGfm || null;
   const rehypeRaw = mdCache?.rehypeRaw || null;
+  const rehypeSanitize = mdCache?.rehypeSanitize || null;
+  const defaultSchema = mdCache?.defaultSchema || null;
   const SyntaxHighlighter = highlighter?.SyntaxHighlighter || null;
   const highlightStyles = highlighter?.styles || null;
   const remarkMath = latexCache?.remarkMath || null;
@@ -872,20 +1303,47 @@ export function Markdown({
     return refastBus.on('refast:extension-loaded', () => setExtensionEpoch((v) => v + 1));
   }, []);
 
+  // Compute safe custom Refast component names permitted in this Markdown instance
+  const allowedCustomComponentNames = React.useMemo(() => {
+    const registryNames = componentRegistry
+      .list()
+      .filter((name) => !DANGEROUS_MARKDOWN_COMPONENTS.has(name.toLowerCase()));
+
+    if (allowedComponents !== undefined) {
+      const explicitSet = new Set(
+        allowedComponents
+          .filter((name): name is string => typeof name === 'string' && name.length > 0)
+          .map((name) => name.toLowerCase())
+          .filter((lower) => !DANGEROUS_MARKDOWN_COMPONENTS.has(lower))
+      );
+      return registryNames.filter((name) => explicitSet.has(name.toLowerCase()));
+    }
+
+    return registryNames;
+  }, [allowedComponents, extensionEpoch]);
+
   const processedContent = React.useMemo(() => {
-    const componentNames = componentRegistry.list();
-    return markOpenComponents(content, componentNames);
-  }, [content, extensionEpoch]);
+    return markOpenComponents(content, allowedCustomComponentNames);
+  }, [content, allowedCustomComponentNames]);
 
-  const hasCustomTags = React.useMemo(() => {
-    const componentNames = componentRegistry.list();
-    if (componentNames.length === 0) return false;
-    const tagNamesJoined = componentNames.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-    const regex = new RegExp(`<(${tagNamesJoined})(?:\\s|/?>)`, 'i');
-    return regex.test(content);
-  }, [content, extensionEpoch]);
+  // Only detect safe PascalCase custom Refast tags outside code blocks/spans
+  // (never case-insensitive, so raw lowercase HTML like `<input>` or `<svg>` never enables rehypeRaw)
+  const hasSafeCustomTags = React.useMemo(() => {
+    const hasCustomPlaceholder =
+      Boolean(customComponents && Object.keys(customComponents).length > 0) &&
+      hasTagOutsideCode(content, ['custom-component'], true);
 
-  const shouldAllowHtml = allowHtml || hasCustomTags;
+    if (hasCustomPlaceholder) return true;
+    if (allowedCustomComponentNames.length === 0) return false;
+    return hasTagOutsideCode(content, allowedCustomComponentNames, false);
+  }, [content, allowedCustomComponentNames, customComponents]);
+
+  const shouldEnableRaw = allowHtml || hasSafeCustomTags;
+
+  const sanitizeSchema = React.useMemo(() => {
+    if (!defaultSchema) return null;
+    return buildMarkdownSanitizeSchema(defaultSchema, allowHtml, allowedCustomComponentNames);
+  }, [defaultSchema, allowHtml, allowedCustomComponentNames]);
 
   // Custom components for styling
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1001,16 +1459,20 @@ export function Markdown({
         );
       },
       // Links
-      a: ({ href, children }) => (
-        <a
-          href={href}
-          className="font-medium text-primary underline underline-offset-4 hover:no-underline"
-          target={href?.startsWith('http') ? '_blank' : undefined}
-          rel={href?.startsWith('http') ? 'noopener noreferrer' : undefined}
-        >
-          {children}
-        </a>
-      ),
+      a: ({ href, children }) => {
+        const safeHref = href !== undefined ? sanitizeHref(href, '#') : undefined;
+        const isExternal = Boolean(safeHref && /^https?:\/\//i.test(safeHref));
+        return (
+          <a
+            href={safeHref}
+            className="font-medium text-primary underline underline-offset-4 hover:no-underline"
+            target={isExternal ? '_blank' : undefined}
+            rel={isExternal ? 'noopener noreferrer' : undefined}
+          >
+            {children}
+          </a>
+        );
+      },
       // Table
       table: ({ children }) => (
         <div className="my-6 w-full overflow-y-auto">
@@ -1032,42 +1494,33 @@ export function Markdown({
       img: ({ src, alt }) => {
         if (src && src.startsWith('/refast-component/')) {
           const componentId = src.substring(18);
-          const childTree = customComponents?.[componentId];
+          const childTree =
+            customComponents && Object.prototype.hasOwnProperty.call(customComponents, componentId)
+              ? customComponents[componentId]
+              : undefined;
           if (childTree) {
             return <ComponentRenderer tree={childTree} />;
           }
           return null;
         }
-        return <img src={src} alt={alt} className="max-w-full h-auto rounded-md" />;
+        const safeSrc = sanitizeHref(src, undefined);
+        if (!safeSrc) return null;
+        return <img src={safeSrc} alt={alt} className="max-w-full h-auto rounded-md" />;
       },
     };
 
-    // Dynamically register all components from registry
-    const registryNames = componentRegistry.list();
-    for (const name of registryNames) {
+    // Dynamically register ONLY safe, allowed components from registry
+    for (const name of allowedCustomComponentNames) {
       const lowerName = name.toLowerCase();
-      if (baseComponents[lowerName]) {
+      if (baseComponents[lowerName] || DANGEROUS_MARKDOWN_COMPONENTS.has(lowerName)) {
         continue;
       }
 
-      baseComponents[lowerName] = ({ children, ...props }) => {
-        const isBuilding = props['data-building'] === 'true' || props['dataBuilding'] === 'true';
-        if (isBuilding) {
-          return <ComponentBuildingIndicator name={name}>{children}</ComponentBuildingIndicator>;
-        }
-
-        const tree = {
-          type: name,
-          props: props,
-          children: React.Children.toArray(children),
-        };
-
-        return <ComponentRenderer tree={tree as any} />;
-      };
+      baseComponents[lowerName] = getCustomTagWrapper(name);
     }
 
     return baseComponents;
-  }, [theme, SyntaxHighlighter, highlightStyles, enableMermaid, customComponents, extensionEpoch]);
+  }, [theme, SyntaxHighlighter, highlightStyles, enableMermaid, customComponents, allowedCustomComponentNames]);
 
   if (!ReactMarkdown) {
     // Loading state or fallback to raw content
@@ -1089,16 +1542,16 @@ export function Markdown({
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rehypePlugins: any[] = [];
-  if (shouldAllowHtml && rehypeRaw) rehypePlugins.push(rehypeRaw);
-  if (enableLatex && rehypeKatex) rehypePlugins.push(rehypeKatex);
-
-  // Use theme as the key to support styling updates but prevent full unmounting/remounting
-  // of the markdown AST and embedded custom components when packages finish loading.
-  const markdownKey = theme;
+  // NEVER run rehypeRaw without immediately chaining rehypeSanitize after it
+  if (shouldEnableRaw && rehypeRaw && rehypeSanitize && sanitizeSchema) {
+    rehypePlugins.push(rehypeRaw, [rehypeSanitize, sanitizeSchema]);
+  }
+  if (enableLatex && rehypeKatex) {
+    rehypePlugins.push([rehypeKatex, KATEX_SAFE_OPTIONS]);
+  }
 
   return (
     <div
-      key={markdownKey}
       id={id}
       className={cn('prose prose-sm dark:prose-invert max-w-none', className)}
       style={style}
@@ -1166,31 +1619,182 @@ function ComponentBuildingIndicator({ name, children }: { name: string; children
   );
 }
 
-function markOpenComponents(content: string, componentNames: string[]): string {
-  if (componentNames.length === 0) return content;
-  
-  const tagNamesJoined = componentNames.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-  const regex = new RegExp(`</(${tagNamesJoined})\\s*>|<(${tagNamesJoined})(?:\\s|/?>)`, 'gi');
-  
-  const tags: { type: 'open' | 'close'; name: string; index: number; length: number; endIndex: number }[] = [];
-  let match;
+/**
+ * Locate all fenced code blocks (``` / ~~~) and inline code spans (`...`) in Markdown content
+ * so custom-component scanning never corrupts code examples.
+ */
+function findCodeRanges(content: string): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  const len = content.length;
+  let i = 0;
+
+  while (i < len) {
+    // Check for fenced code block at line start (up to 3 leading spaces)
+    const atLineStart = i === 0 || content[i - 1] === '\n';
+    if (atLineStart) {
+      let j = i;
+      let spaces = 0;
+      while (j < len && content[j] === ' ' && spaces < 3) {
+        j++;
+        spaces++;
+      }
+      const fenceChar = content[j];
+      if (fenceChar === '`' || fenceChar === '~') {
+        let fenceLen = 0;
+        while (j + fenceLen < len && content[j + fenceLen] === fenceChar) {
+          fenceLen++;
+        }
+        // Info string for backtick fences cannot contain backticks
+        const lineEnd = content.indexOf('\n', j + fenceLen);
+        const infoEnd = lineEnd === -1 ? len : lineEnd;
+        const infoStr = content.slice(j + fenceLen, infoEnd);
+        if (fenceLen >= 3 && (fenceChar === '~' || !infoStr.includes('`'))) {
+          const blockStart = i;
+          let cursor = lineEnd === -1 ? len : lineEnd + 1;
+          let blockEnd = len;
+
+          while (cursor < len) {
+            const nextNl = content.indexOf('\n', cursor);
+            const curLineEnd = nextNl === -1 ? len : nextNl;
+            const line = content.slice(cursor, curLineEnd);
+            const closeMatch = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/.exec(line);
+            if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
+              blockEnd = nextNl === -1 ? len : nextNl + 1;
+              break;
+            }
+            cursor = nextNl === -1 ? len : nextNl + 1;
+          }
+
+          ranges.push([blockStart, blockEnd]);
+          i = blockEnd;
+          continue;
+        }
+      }
+    }
+
+    // Check for inline code span (`...`)
+    if (content[i] === '`') {
+      const spanStart = i;
+      let tickCount = 0;
+      while (i < len && content[i] === '`') {
+        tickCount++;
+        i++;
+      }
+      // Search for matching exact run of `tickCount` backticks
+      let searchIdx = i;
+      let foundClose = -1;
+      while (searchIdx < len) {
+        const nextTick = content.indexOf('`', searchIdx);
+        if (nextTick === -1) break;
+        let closeCount = 0;
+        while (nextTick + closeCount < len && content[nextTick + closeCount] === '`') {
+          closeCount++;
+        }
+        if (closeCount === tickCount) {
+          foundClose = nextTick + closeCount;
+          break;
+        }
+        searchIdx = nextTick + closeCount;
+      }
+      if (foundClose !== -1) {
+        ranges.push([spanStart, foundClose]);
+        i = foundClose;
+      }
+      continue;
+    }
+
+    i++;
+  }
+
+  return ranges;
+}
+
+function isIndexInRanges(index: number, ranges: Array<[number, number]>): boolean {
+  for (let r = 0; r < ranges.length; r++) {
+    const [start, end] = ranges[r];
+    if (index < start) return false;
+    if (index >= start && index < end) return true;
+  }
+  return false;
+}
+
+/**
+ * Find the closing `>` of an HTML/JSX opening tag starting at `tagStart` (`<`),
+ * ignoring `>` characters that appear inside single- or double-quoted attribute values.
+ */
+function findTagEndQuoteAware(content: string, tagStart: number): number {
+  let quote: '"' | "'" | null = null;
+  for (let i = tagStart + 1; i < content.length; i++) {
+    const ch = content[i];
+    if (quote !== null) {
+      if (ch === quote) {
+        quote = null;
+      }
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Check whether any of `tagNames` appears as an opening tag outside Markdown code blocks/spans.
+ */
+function hasTagOutsideCode(
+  content: string,
+  tagNames: string[],
+  caseInsensitive: boolean
+): boolean {
+  if (!content || tagNames.length === 0) return false;
+  const codeRanges = findCodeRanges(content);
+  const tagNamesJoined = tagNames
+    .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('|');
+  const flags = caseInsensitive ? 'gi' : 'g';
+  const regex = new RegExp(`<(${tagNamesJoined})(?:\\s|/?>)`, flags);
+
+  let match: RegExpExecArray | null;
   while ((match = regex.exec(content)) !== null) {
+    if (!isIndexInRanges(match.index, codeRanges)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function markOpenComponents(content: string, componentNames: string[]): string {
+  if (!content || componentNames.length === 0) return content;
+
+  const codeRanges = findCodeRanges(content);
+  const tagNamesJoined = componentNames
+    .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('|');
+  // Case-sensitive matching so PascalCase Refast tags are detected without touching lowercase HTML
+  const regex = new RegExp(`</(${tagNamesJoined})\\s*>|<(${tagNamesJoined})(?:\\s|/?>)`, 'g');
+
+  const tags: { type: 'open' | 'close'; name: string; index: number; length: number; endIndex: number }[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(content)) !== null) {
+    if (isIndexInRanges(match.index, codeRanges)) {
+      continue;
+    }
+
     if (match[1]) {
       tags.push({
         type: 'close',
         name: match[1].toLowerCase(),
         index: match.index,
         length: match[0].length,
-        endIndex: match.index + match[0].length
+        endIndex: match.index + match[0].length,
       });
     } else if (match[2]) {
       let isSelfClosing = false;
-      const remaining = content.substring(match.index);
-      const tagEndIndex = remaining.indexOf('>');
-      const absTagEndIndex = tagEndIndex !== -1 ? match.index + tagEndIndex : -1;
-      
+      const absTagEndIndex = findTagEndQuoteAware(content, match.index);
+
       if (absTagEndIndex !== -1) {
-        const tagContent = remaining.substring(0, tagEndIndex);
+        const tagContent = content.substring(match.index, absTagEndIndex);
         if (tagContent.trim().endsWith('/')) {
           isSelfClosing = true;
         }
@@ -1202,14 +1806,14 @@ function markOpenComponents(content: string, componentNames: string[]): string {
           name: match[2].toLowerCase(),
           index: match.index,
           length: match[0].length,
-          endIndex: absTagEndIndex !== -1 ? absTagEndIndex + 1 : match.index + match[0].length
+          endIndex: absTagEndIndex !== -1 ? absTagEndIndex + 1 : match.index + match[0].length,
         });
       }
     }
   }
-  
+
   const stacks: Record<string, number[]> = {};
-  
+
   tags.forEach((tag, idx) => {
     if (tag.type === 'open') {
       if (!stacks[tag.name]) {
@@ -1223,19 +1827,19 @@ function markOpenComponents(content: string, componentNames: string[]): string {
       }
     }
   });
-  
+
   const unclosedTagIndices = new Set<number>();
-  Object.values(stacks).forEach(stack => {
-    stack.forEach(idx => unclosedTagIndices.add(idx));
+  Object.values(stacks).forEach((stack) => {
+    stack.forEach((idx) => unclosedTagIndices.add(idx));
   });
-  
+
   if (unclosedTagIndices.size === 0) {
     return content;
   }
-  
+
   let result = '';
   let lastIdx = 0;
-  
+
   tags.forEach((tag, idx) => {
     if (unclosedTagIndices.has(idx)) {
       const insertPos = tag.index + 1 + tag.name.length;

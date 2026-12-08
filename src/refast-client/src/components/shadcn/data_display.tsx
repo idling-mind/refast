@@ -450,6 +450,7 @@ export function DataTable({
 
   // Use controlled page when provided, otherwise internal state
   const currentPage = controlledPage !== undefined ? controlledPage : internalPage;
+  const safePageSize = Number.isFinite(pageSize) && pageSize > 0 ? Math.floor(pageSize) : 10;
 
   // Client-side filter
   const filteredData = React.useMemo(() => {
@@ -462,7 +463,7 @@ export function DataTable({
         .some(([, val]) => extractCellText(val).toLowerCase().includes(lower));
       if (matchesCell) return true;
       // Also check the optional `keywords` field (string or array of strings)
-      const kw = row['keywords'];
+      const kw = Object.prototype.hasOwnProperty.call(row, 'keywords') ? row['keywords'] : undefined;
       if (typeof kw === 'string') return kw.toLowerCase().includes(lower);
       if (Array.isArray(kw)) return kw.some((k) => String(k ?? '').toLowerCase().includes(lower));
       return false;
@@ -473,17 +474,37 @@ export function DataTable({
   const sortedData = React.useMemo(() => {
     if (!sortState) return filteredData;
     return [...filteredData].sort((a, b) => {
-      const aVal = extractCellText(a[sortState.key]);
-      const bVal = extractCellText(b[sortState.key]);
-      const cmp = aVal.localeCompare(bVal);
+      const rawA = Object.prototype.hasOwnProperty.call(a, sortState.key) ? a[sortState.key] : undefined;
+      const rawB = Object.prototype.hasOwnProperty.call(b, sortState.key) ? b[sortState.key] : undefined;
+      let cmp: number;
+      if (
+        typeof rawA === 'number' &&
+        typeof rawB === 'number' &&
+        Number.isFinite(rawA) &&
+        Number.isFinite(rawB)
+      ) {
+        cmp = rawA - rawB;
+      } else {
+        const aVal = extractCellText(rawA);
+        const bVal = extractCellText(rawB);
+        cmp = aVal.localeCompare(bVal);
+      }
       return sortState.direction === 'asc' ? cmp : -cmp;
     });
   }, [filteredData, sortState]);
 
   // Pagination
-  const totalPages = paginated ? Math.max(1, Math.ceil(sortedData.length / pageSize)) : 1;
+  const totalPages = paginated ? Math.max(1, Math.ceil(sortedData.length / safePageSize)) : 1;
+  const safePage = Math.min(Math.max(1, currentPage), Math.max(1, totalPages));
+
+  React.useEffect(() => {
+    if (controlledPage === undefined && internalPage > totalPages) {
+      setInternalPage(totalPages);
+    }
+  }, [controlledPage, internalPage, totalPages]);
+
   const paginatedData = paginated
-    ? sortedData.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+    ? sortedData.slice((safePage - 1) * safePageSize, safePage * safePageSize)
     : sortedData;
 
   const handleSort = (col: DataTableColumn) => {
@@ -509,8 +530,9 @@ export function DataTable({
   };
 
   const handlePageChange = (newPage: number) => {
-    if (controlledPage === undefined) setInternalPage(newPage);
-    onPageChange?.({ page: newPage });
+    const clamped = Math.min(Math.max(1, newPage), Math.max(1, totalPages));
+    if (controlledPage === undefined) setInternalPage(clamped);
+    onPageChange?.({ page: clamped });
   };
 
   // Build visible page numbers (up to 5 around current)
@@ -518,16 +540,16 @@ export function DataTable({
     const pages: number[] = [];
     const count = Math.min(totalPages, 5);
     let start: number;
-    if (currentPage <= 3 || totalPages <= 5) {
+    if (safePage <= 3 || totalPages <= 5) {
       start = 1;
-    } else if (currentPage >= totalPages - 2) {
+    } else if (safePage >= totalPages - 2) {
       start = totalPages - 4;
     } else {
-      start = currentPage - 2;
+      start = safePage - 2;
     }
     for (let i = 0; i < count; i++) pages.push(start + i);
     return pages;
-  }, [totalPages, currentPage]);
+  }, [totalPages, safePage]);
 
   return (
     <div id={id} className={cn('w-full space-y-4', className)} data-refast-id={dataRefastId}>
@@ -555,26 +577,39 @@ export function DataTable({
               {columns.map((col) => {
                 const colSortable = col.sortable !== undefined ? col.sortable : sortable;
                 const isActive = sortState?.key === col.key;
+                const ariaSort = colSortable
+                  ? (isActive ? (sortState?.direction === 'asc' ? 'ascending' : 'descending') : 'none')
+                  : undefined;
                 return (
                   <th
                     key={col.key}
+                    aria-sort={ariaSort}
                     style={col.width ? { width: col.width } : undefined}
                     className={cn(
                       'h-10 px-4 text-left align-middle font-medium text-muted-foreground [&:has([role=checkbox])]:pr-0',
                       col.align === 'center' && 'text-center',
                       col.align === 'right' && 'text-right',
-                      colSortable && 'cursor-pointer select-none hover:text-foreground'
+                      colSortable && 'select-none hover:text-foreground'
                     )}
-                    onClick={() => handleSort(col)}
                   >
-                    <span className="inline-flex items-center gap-1">
-                      {col.header}
-                      {colSortable && (
-                        <span className="text-xs opacity-60">
+                    {colSortable ? (
+                      <button
+                        type="button"
+                        onClick={() => handleSort(col)}
+                        className={cn(
+                          'inline-flex w-full items-center gap-1 font-medium text-inherit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm',
+                          col.align === 'center' && 'justify-center',
+                          col.align === 'right' && 'justify-end'
+                        )}
+                      >
+                        <span>{col.header}</span>
+                        <span className="text-xs opacity-60" aria-hidden="true">
                           {isActive ? (sortState?.direction === 'asc' ? '↑' : '↓') : '↕'}
                         </span>
-                      )}
-                    </span>
+                      </button>
+                    ) : (
+                      <span className="inline-flex items-center gap-1">{col.header}</span>
+                    )}
                   </th>
                 );
               })}
@@ -591,35 +626,64 @@ export function DataTable({
                 </td>
               </tr>
             ) : (
-              paginatedData.map((row, rowIndex) => (
-                <tr
-                  key={rowIndex}
-                  className={cn(
-                    'border-b transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted',
-                    onRowClick && 'cursor-pointer'
-                  )}
-                  onClick={() => onRowClick?.(row)}
-                >
-                  {columns.map((col) => (
-                    <td
-                      key={col.key}
-                      className={cn(
-                        'p-4 align-middle',
-                        col.align === 'center' && 'text-center',
-                        col.align === 'right' && 'text-right'
-                      )}
-                    >
-                      {(() => {
-                        const val = row[col.key];
-                        if (val !== null && typeof val === 'object' && (val as ComponentTree).type) {
-                          return <ComponentRenderer tree={val as ComponentTree} />;
-                        }
-                        return String(val ?? '');
-                      })()}
-                    </td>
-                  ))}
-                </tr>
-              ))
+              paginatedData.map((row, rowIndex) => {
+                const rawRowId = Object.prototype.hasOwnProperty.call(row, 'id')
+                  ? row.id
+                  : Object.prototype.hasOwnProperty.call(row, '_id')
+                    ? row._id
+                    : undefined;
+                const rowKey =
+                  typeof rawRowId === 'string' || typeof rawRowId === 'number'
+                    ? rawRowId
+                    : rowIndex;
+
+                return (
+                  <tr
+                    key={rowKey}
+                    tabIndex={onRowClick ? 0 : undefined}
+                    className={cn(
+                      'border-b transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted',
+                      onRowClick && 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset'
+                    )}
+                    onClick={() => onRowClick?.(row)}
+                    onKeyDown={
+                      onRowClick
+                        ? (e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              const tag = (e.target as HTMLElement | null)?.tagName;
+                              if (tag && ['BUTTON', 'A', 'INPUT', 'SELECT', 'TEXTAREA'].includes(tag)) {
+                                return;
+                              }
+                              e.preventDefault();
+                              onRowClick(row);
+                            }
+                          }
+                        : undefined
+                    }
+                  >
+                    {columns.map((col) => (
+                      <td
+                        key={col.key}
+                        className={cn(
+                          'p-4 align-middle',
+                          col.align === 'center' && 'text-center',
+                          col.align === 'right' && 'text-right'
+                        )}
+                      >
+                        {(() => {
+                          const val = Object.prototype.hasOwnProperty.call(row, col.key)
+                            ? row[col.key]
+                            : undefined;
+                          if (val !== null && typeof val === 'object' && (val as ComponentTree).type) {
+                            return <ComponentRenderer tree={val as ComponentTree} />;
+                          }
+                          return String(val ?? '');
+                        })()}
+                      </td>
+                    ))}
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>
@@ -629,14 +693,14 @@ export function DataTable({
       {paginated && totalPages > 1 && (
         <div className="flex items-center justify-between text-sm text-muted-foreground">
           <span>
-            Showing {(currentPage - 1) * pageSize + 1}–
-            {Math.min(currentPage * pageSize, sortedData.length)} of {sortedData.length}
+            Showing {(safePage - 1) * safePageSize + 1}–
+            {Math.min(safePage * safePageSize, sortedData.length)} of {sortedData.length}
           </span>
           <div className="flex gap-1">
             <button
               type="button"
-              disabled={currentPage <= 1}
-              onClick={() => handlePageChange(currentPage - 1)}
+              disabled={safePage <= 1}
+              onClick={() => handlePageChange(safePage - 1)}
               className="inline-flex h-8 items-center justify-center rounded-md border px-3 text-sm disabled:opacity-50 hover:bg-accent"
             >
               Previous
@@ -645,10 +709,11 @@ export function DataTable({
               <button
                 key={p}
                 type="button"
+                aria-current={safePage === p ? 'page' : undefined}
                 onClick={() => handlePageChange(p)}
                 className={cn(
                   'inline-flex h-8 w-8 items-center justify-center rounded-md border text-sm',
-                  currentPage === p
+                  safePage === p
                     ? 'border-primary bg-primary text-primary-foreground'
                     : 'hover:bg-accent'
                 )}
@@ -658,8 +723,8 @@ export function DataTable({
             ))}
             <button
               type="button"
-              disabled={currentPage >= totalPages}
-              onClick={() => handlePageChange(currentPage + 1)}
+              disabled={safePage >= totalPages}
+              onClick={() => handlePageChange(safePage + 1)}
               className="inline-flex h-8 items-center justify-center rounded-md border px-3 text-sm disabled:opacity-50 hover:bg-accent"
             >
               Next
@@ -702,6 +767,10 @@ export function Avatar({
   };
 
   const [imageError, setImageError] = React.useState(false);
+
+  React.useEffect(() => {
+    setImageError(false);
+  }, [src]);
 
   return (
     <span
@@ -763,13 +832,11 @@ export function Image({
   const [error, setError] = React.useState(false);
   const [currentSrc, setCurrentSrc] = React.useState(src);
 
-  // Reset state when src changes
+  // Reset state when src or loading changes
   React.useEffect(() => {
     setCurrentSrc(src);
     setError(false);
-    if (loading) {
-      setIsLoading(true);
-    }
+    setIsLoading(loading);
   }, [src, loading]);
 
   const handleLoad = () => {
@@ -880,9 +947,15 @@ export function Tooltip({
   children,
   'data-refast-id': dataRefastId,
 }: TooltipProps): React.ReactElement<any> {
-  // Ensure trigger is a single element for Radix's asChild and attach id/data-refast-id to it
-  const trigger = React.Children.count(children) === 1 && React.isValidElement(children)
-    ? React.cloneElement(children as React.ReactElement<any>, { id, 'data-refast-id': dataRefastId })
+  // Ensure trigger is a single element for Radix's asChild and attach data-refast-id (preserving child's existing id)
+  const singleChild = React.Children.count(children) === 1 ? React.Children.toArray(children)[0] : null;
+  const trigger = React.isValidElement(singleChild)
+    ? React.cloneElement(singleChild as React.ReactElement<any>, {
+        ...(id !== undefined && (singleChild.props as Record<string, unknown>)?.id === undefined
+          ? { id }
+          : {}),
+        ...(dataRefastId !== undefined ? { 'data-refast-id': dataRefastId } : {}),
+      })
     : <span id={id} data-refast-id={dataRefastId}>{children}</span>;
 
   return (
@@ -976,7 +1049,14 @@ export function Tabs({
   children,
   'data-refast-id': dataRefastId,
 }: TabsProps): React.ReactElement<any> {
-  const [activeTab, setActiveTab] = React.useState(value || defaultValue);
+  const [activeTab, setActiveTab] = React.useState(value !== undefined ? value : defaultValue);
+  const tabRefs = React.useRef<Record<string, HTMLButtonElement | null>>({});
+
+  React.useEffect(() => {
+    if (value !== undefined) {
+      setActiveTab(value);
+    }
+  }, [value]);
 
   // Extract tab information from children by looking at their rendered output
   const childArray = React.Children.toArray(children);
@@ -1023,13 +1103,15 @@ export function Tabs({
 
   // Initialize activeTab if not set
   React.useEffect(() => {
-    if (!activeTab && tabMeta.length > 0) {
+    if (value === undefined && !activeTab && tabMeta.length > 0) {
       setActiveTab(tabMeta[0].value);
     }
-  }, [activeTab, tabMeta]);
+  }, [value, activeTab, tabMeta]);
 
   const handleTabChange = (tabValue: string) => {
-    setActiveTab(tabValue);
+    if (value === undefined) {
+      setActiveTab(tabValue);
+    }
     onValueChange?.(tabValue);
   };
 
@@ -1043,6 +1125,41 @@ export function Tabs({
   const baseListStyle = gap != null ? { padding: `${gap}px` } : undefined;
   const mergedListStyle = { ...baseListStyle, ...tabListStyle };
 
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
+    const enabledIndices = tabMeta
+      .map((t, idx) => (t.disabled ? -1 : idx))
+      .filter((idx) => idx !== -1);
+    if (enabledIndices.length === 0) return;
+
+    const currentEnabledPos = enabledIndices.indexOf(currentIndex);
+    let nextIndex: number | undefined;
+
+    if (e.key === 'ArrowRight' || (isVertical && e.key === 'ArrowDown')) {
+      const pos = currentEnabledPos === -1 ? 0 : (currentEnabledPos + 1) % enabledIndices.length;
+      nextIndex = enabledIndices[pos];
+    } else if (e.key === 'ArrowLeft' || (isVertical && e.key === 'ArrowUp')) {
+      const pos =
+        currentEnabledPos === -1
+          ? enabledIndices.length - 1
+          : (currentEnabledPos - 1 + enabledIndices.length) % enabledIndices.length;
+      nextIndex = enabledIndices[pos];
+    } else if (e.key === 'Home') {
+      nextIndex = enabledIndices[0];
+    } else if (e.key === 'End') {
+      nextIndex = enabledIndices[enabledIndices.length - 1];
+    }
+
+    if (nextIndex !== undefined) {
+      e.preventDefault();
+      const targetTab = tabMeta[nextIndex];
+      handleTabChange(targetTab.value);
+      tabRefs.current[targetTab.value]?.focus();
+    }
+  };
+
+  const hasActiveMatch = tabMeta.some((t) => t.value === activeTab);
+  const firstEnabledValue = tabMeta.find((t) => !t.disabled)?.value;
+
   return (
     <TabsContext.Provider value={contextValue}>
       <div
@@ -1053,6 +1170,8 @@ export function Tabs({
       >
         {/* Tab buttons */}
         <div
+          role="tablist"
+          aria-orientation={direction}
           className={cn(
             'rounded-md bg-muted text-muted-foreground',
             isVertical 
@@ -1063,14 +1182,22 @@ export function Tabs({
           )}
           style={mergedListStyle}
         >
-          {tabMeta.map((tab) => {
+          {tabMeta.map((tab, index) => {
             const isActive = activeTab === tab.value;
             const iconOnly = !tab.label;
+            const tabIndex = isActive || (!hasActiveMatch && tab.value === firstEnabledValue) ? 0 : -1;
             return (
               <button
                 key={tab.value}
+                ref={(el) => {
+                  tabRefs.current[tab.value] = el;
+                }}
                 type="button"
+                role="tab"
+                aria-selected={isActive}
+                tabIndex={tabIndex}
                 onClick={() => !tab.disabled && handleTabChange(tab.value)}
+                onKeyDown={(e) => handleTabKeyDown(e, index)}
                 disabled={tab.disabled}
                 className={cn(
                   'inline-flex items-center whitespace-nowrap rounded-sm font-medium ring-offset-background transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50',

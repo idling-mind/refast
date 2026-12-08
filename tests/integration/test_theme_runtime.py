@@ -37,8 +37,8 @@ class TestCtxSetTheme:
         assert payload["theme"]["radius"] == "0.75rem"
 
     @pytest.mark.asyncio
-    async def test_set_theme_updates_app_theme(self):
-        """set_theme should also update app.theme for future page loads."""
+    async def test_set_theme_does_not_mutate_global_app_theme(self):
+        """set_theme should scope updates to the current WS and NOT mutate global app.theme."""
         app = RefastApp()
         ws = AsyncMock()
         ctx = Context(websocket=ws, app=app)
@@ -46,22 +46,23 @@ class TestCtxSetTheme:
         theme = Theme(light=ThemeColors(primary="1 2% 3%"))
         await ctx.set_theme(theme)
 
-        assert app.theme is theme
+        assert app.theme is None
+        ws.send_json.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_set_theme_no_websocket(self):
-        """set_theme should not crash without a WebSocket."""
+        """set_theme should not crash without a WebSocket and should not mutate app.theme."""
         app = RefastApp()
         ctx = Context(app=app)
 
         theme = Theme(light=ThemeColors(primary="1 2% 3%"))
         await ctx.set_theme(theme)  # should not raise
 
-        assert app.theme is theme
+        assert app.theme is None
 
     @pytest.mark.asyncio
     async def test_broadcast_theme_sends_to_all_clients(self):
-        """broadcast_theme should send theme_update to all connected clients."""
+        """broadcast_theme should send theme_update without mutating app.theme."""
         app = RefastApp()
 
         ws1 = AsyncMock()
@@ -77,7 +78,7 @@ class TestCtxSetTheme:
             count = await ctx1.broadcast_theme(theme)
 
         assert count == 2
-        assert app.theme is theme
+        assert app.theme is None
 
         # Both websockets should have received the message
         for ws in [ws1, ws2]:

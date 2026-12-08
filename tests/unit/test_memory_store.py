@@ -142,3 +142,75 @@ class TestMemorySessionStore:
 
         await store.stop_cleanup()
         assert store._cleanup_task is None
+
+    def test_max_entries_validation(self):
+        """max_entries <= 0 must raise ValueError."""
+        with pytest.raises(ValueError):
+            MemorySessionStore(max_entries=0)
+        with pytest.raises(ValueError):
+            MemorySessionStore(max_entries=-5)
+
+    @pytest.mark.asyncio
+    async def test_lru_eviction_on_max_entries(self):
+        """Store evicts least-recently-used entry when max_entries is reached."""
+        store = MemorySessionStore(default_ttl=60, max_entries=2)
+        await store.set("s1", {"v": 1})
+        await store.set("s2", {"v": 2})
+
+        # Touch s1 via get() so s2 becomes least-recently-used
+        assert await store.get("s1") == {"v": 1}
+
+        await store.set("s3", {"v": 3})
+        assert store.session_count() == 2
+        assert await store.get("s2") is None
+        assert await store.get("s1") == {"v": 1}
+        assert await store.get("s3") == {"v": 3}
+        await store.stop_cleanup()
+
+    @pytest.mark.asyncio
+    async def test_expired_purged_before_lru_eviction(self):
+        """Expired entries are purged before evicting live entries at max_entries."""
+        store = MemorySessionStore(default_ttl=60, max_entries=2)
+        await store.set("expired", {"v": 0}, ttl=0)
+        await store.set("live", {"v": 1}, ttl=60)
+        await store.set("new", {"v": 2}, ttl=60)
+
+        assert store.session_count() == 2
+        assert await store.get("expired") is None
+        assert await store.get("live") == {"v": 1}
+        assert await store.get("new") == {"v": 2}
+        await store.stop_cleanup()
+
+    @pytest.mark.asyncio
+    async def test_deep_copy_isolation_on_get_and_set(self, store):
+        """Nested mutations outside the store must never leak into stored data."""
+        original = {"nested": {"items": [1, 2]}}
+        await store.set("s1", original)
+        original["nested"]["items"].append(999)
+
+        fetched1 = await store.get("s1")
+        assert fetched1 == {"nested": {"items": [1, 2]}}
+        fetched1["nested"]["items"].append(888)
+
+        fetched2 = await store.get("s1")
+        assert fetched2 == {"nested": {"items": [1, 2]}}
+        await store.stop_cleanup()
+
+    @pytest.mark.asyncio
+    async def test_auto_starts_cleanup_lazily(self):
+        """Cleanup task starts lazily when running inside an event loop."""
+        store = MemorySessionStore(default_ttl=60, cleanup_interval=300)
+        assert store._cleanup_task is None
+        await store.set("s1", {"a": 1})
+        assert store._cleanup_task is not None
+        assert not store._cleanup_task.done()
+        await store.stop_cleanup()
+
+    @pytest.mark.asyncio
+    async def test_touch_expired_returns_false(self, store):
+        """touch() on an expired session removes it and returns False."""
+        await store.set("s1", {"a": 1}, ttl=0)
+        assert await store.touch("s1", ttl=60) is False
+        assert store.session_count() == 0
+        await store.stop_cleanup()
+

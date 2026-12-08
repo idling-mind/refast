@@ -46,9 +46,21 @@ export function useChart() {
   return context;
 }
 
+function formatChartPrimitive(val: unknown): string {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+    return String(val);
+  }
+  try {
+    return JSON.stringify(val) ?? String(val);
+  } catch {
+    return String(val);
+  }
+}
+
 interface ChartContainerProps {
-  config: ChartConfig;
-  children: React.ReactNode;
+  config?: ChartConfig;
+  children?: React.ReactNode;
   width?: React.ComponentProps<typeof ResponsiveContainer>['width'];
   height?: React.ComponentProps<typeof ResponsiveContainer>['height'];
   minHeight?: React.ComponentProps<typeof ResponsiveContainer>['minHeight'];
@@ -61,10 +73,11 @@ interface ChartContainerProps {
   style?: React.CSSProperties;
   id?: string;
   onResize?: React.ComponentProps<typeof ResponsiveContainer>['onResize'];
+  'data-refast-id'?: string;
 }
 
 export function ChartContainer({
-  config,
+  config = {},
   children,
   width,
   height,
@@ -78,20 +91,35 @@ export function ChartContainer({
   style,
   id,
   onResize,
+  'data-refast-id': dataRefastId,
 }: ChartContainerProps) {
+  const safeConfig = React.useMemo<ChartConfig>(() => {
+    if (!config || typeof config !== 'object' || Array.isArray(config)) {
+      return {};
+    }
+    return config;
+  }, [config]);
+
   // Generate CSS variables for colors
   const cssVars = React.useMemo(() => {
     const vars: Record<string, string> = {};
-    Object.entries(config).forEach(([key, value]) => {
-      if (value.color) {
+    if (!safeConfig || typeof safeConfig !== 'object') {
+      return vars;
+    }
+    Object.entries(safeConfig).forEach(([key, value]) => {
+      if (value?.color) {
         vars[`--color-${key}`] = value.color;
       }
     });
     return vars;
-  }, [config]);
+  }, [safeConfig]);
+
+  const validChildren = React.Children.toArray(children).filter(React.isValidElement);
+  const primaryChild = validChildren[0] as React.ReactElement<any> | undefined;
+  const extraChildren = validChildren.length > 1 ? validChildren.slice(1) : null;
 
   return (
-    <ChartContext.Provider value={config}>
+    <ChartContext.Provider value={safeConfig}>
       {/* Outer div owns the className (e.g. h-72) and CSS vars so that
           ResponsiveContainer's own inline width/height styles don't override
           the Tailwind height class. */}
@@ -99,20 +127,24 @@ export function ChartContainer({
         className={cn('w-full', className)}
         style={{ ...cssVars, ...style }}
         id={id}
+        data-refast-id={dataRefastId}
       >
-        <ResponsiveContainer
-          width={width ?? '100%'}
-          height={height ?? '100%'}
-          minHeight={minHeight ?? 200}
-          maxHeight={maxHeight ?? undefined}
-          minWidth={minWidth ?? undefined}
-          aspect={aspect ?? undefined}
-          initialDimension={initialDimension ?? undefined}
-          debounce={debounce ?? 50}
-          onResize={onResize ?? undefined}
-        >
-          {children as React.ReactElement<any>}
-        </ResponsiveContainer>
+        {primaryChild ? (
+          <ResponsiveContainer
+            width={width ?? '100%'}
+            height={height ?? '100%'}
+            minHeight={minHeight ?? 200}
+            maxHeight={maxHeight ?? undefined}
+            minWidth={minWidth ?? undefined}
+            aspect={aspect ?? undefined}
+            initialDimension={initialDimension ?? undefined}
+            debounce={debounce ?? 50}
+            onResize={onResize ?? undefined}
+          >
+            {primaryChild}
+          </ResponsiveContainer>
+        ) : null}
+        {extraChildren}
       </div>
     </ChartContext.Provider>
   );
@@ -122,7 +154,7 @@ export function ChartContainer({
 interface ChartTooltipContentProps {
   active?: boolean;
   payload?: any[];
-  label?: string;
+  label?: unknown;
   indicator?: 'line' | 'dot' | 'dashed';
   hideLabel?: boolean;
   hideIndicator?: boolean;
@@ -146,10 +178,16 @@ export function ChartTooltipContent({
     return null;
   }
 
+  const rawLabel = labelKey ? payload[0]?.payload?.[labelKey] : label;
+  const displayLabel =
+    rawLabel !== undefined && rawLabel !== null && rawLabel !== ''
+      ? formatChartPrimitive(rawLabel)
+      : '';
+
   return (
     <div className="grid items-start gap-2 rounded-lg border border-border bg-background p-2 text-xs shadow-xl" style={{ minWidth: '8rem' }}>
-      {!hideLabel && label && (
-        <div className="font-medium text-foreground">{labelKey ? payload[0]?.payload?.[labelKey] : label}</div>
+      {!hideLabel && displayLabel && (
+        <div className="font-medium text-foreground">{displayLabel}</div>
       )}
       <div className="grid gap-2">
         {payload.map((item, index) => {
@@ -158,9 +196,20 @@ export function ChartTooltipContent({
           // For RadialBar, item.payload.name holds the per-sector name (from data);
           // item.name is the RadialBar-level name prop (same for every sector).
           // For Line/Bar, item.name equals the series dataKey or label.
-          const key = nameKey ? item.payload?.[nameKey] : (item.payload?.name ?? item.name ?? item.dataKey);
-          const configItem = config?.[key];
-          
+          const rawKey = nameKey
+            ? item?.payload?.[nameKey]
+            : (item?.payload?.name ?? item?.name ?? item?.dataKey);
+          const key = formatChartPrimitive(rawKey);
+          const configItem =
+            config &&
+            typeof config === 'object' &&
+            key &&
+            Object.prototype.hasOwnProperty.call(config, key)
+              ? config[key]
+              : undefined;
+          const displayName = configItem?.label != null ? formatChartPrimitive(configItem.label) : key;
+          const displayValue = formatChartPrimitive(item?.value);
+
           return (
             <div key={index} className="flex w-full flex-wrap items-stretch gap-2">
               {!hideIndicator && (
@@ -171,24 +220,24 @@ export function ChartTooltipContent({
                     indicator === 'line' && 'w-1',
                     indicator === 'dashed' && 'w-0 border-2 border-dashed bg-transparent'
                   )}
-                  style={{ 
+                  style={{
                     // Prefer per-item fill (Pie, RadialBar, Funnel inject fill into data items)
                     // over the series-level color (which may be a static component fill).
                     // For Scatter, item.color and item.payload.fill are both undefined
                     // (Recharts v3 explicitly erases them for dimension entries); the
                     // Scatter Python component injects its series fill into each data
                     // point so item.payload.fill resolves correctly here.
-                    backgroundColor: indicator === 'dashed' ? undefined : (item.payload?.fill ?? item.color),
-                    borderColor: indicator === 'dashed' ? (item.payload?.fill ?? item.color) : undefined
+                    backgroundColor: indicator === 'dashed' ? undefined : (item?.payload?.fill ?? item?.color),
+                    borderColor: indicator === 'dashed' ? (item?.payload?.fill ?? item?.color) : undefined
                   }}
                 />
               )}
               <div className="flex flex-1 justify-between leading-none">
                 <span className="text-muted-foreground">
-                  {configItem?.label || key}
+                  {displayName}
                 </span>
                 <span className="font-medium text-foreground">
-                  {item.value}
+                  {displayValue}
                 </span>
               </div>
             </div>
@@ -223,19 +272,27 @@ export function ChartLegendContent({
         // For Pie legend, item.value is the per-slice nameKey value;
         // item.dataKey is undefined on pie legend entries.
         // For Line/Bar legend, item.value equals the series name/dataKey.
-        const key = nameKey ? item.payload?.[nameKey] : (item.value ?? item.dataKey);
-        const configItem = config?.[key];
+        const rawKey = nameKey ? item?.payload?.[nameKey] : (item?.value ?? item?.dataKey);
+        const key = formatChartPrimitive(rawKey);
+        const configItem =
+          config &&
+          typeof config === 'object' &&
+          key &&
+          Object.prototype.hasOwnProperty.call(config, key)
+            ? config[key]
+            : undefined;
+        const displayLabel = configItem?.label != null ? formatChartPrimitive(configItem.label) : key;
 
         return (
           <div key={index} className="flex items-center gap-1.5 text-sm">
             {!hideIcon && (
               <div
                 className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: item.color }}
+                style={{ backgroundColor: item?.color }}
               />
             )}
             <span className="text-muted-foreground">
-              {configItem?.label || key}
+              {displayLabel}
             </span>
           </div>
         );

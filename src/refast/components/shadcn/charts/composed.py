@@ -2,7 +2,7 @@
 
 from typing import Any, Literal
 
-from refast.components.base import ChildrenType, Component
+from refast.components.base import ChildrenType, Component, serialize_action
 from refast.context import Callback
 
 
@@ -53,11 +53,18 @@ class ComposedChart(Component):
         on_mouse_move: Callback | None = None,
         children: ChildrenType = None,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.data = data
         self.margin = margin or {"top": 20, "right": 20, "left": 20, "bottom": 20}
         self.layout = layout
@@ -74,26 +81,26 @@ class ComposedChart(Component):
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
+        props: dict[str, Any] = {
+            "data": self.data,
+            "margin": self.margin,
+            "layout": self.layout,
+            "bar_category_gap": self.bar_category_gap,
+            "bar_gap": self.bar_gap,
+            "bar_size": self.bar_size,
+            "syncId": self.sync_id,
+            "syncMethod": self.sync_method,
+            "on_click": serialize_action(self.on_click),
+            "on_mouse_enter": serialize_action(self.on_mouse_enter),
+            "on_mouse_leave": serialize_action(self.on_mouse_leave),
+            "on_mouse_move": serialize_action(self.on_mouse_move),
+            **self._serialize_extra_props(),
+        }
+        if self.class_name:
+            props["class_name"] = self.class_name
         return {
             "type": self.component_type,
             "id": self.id,
-            "props": {
-                "data": self.data,
-                "margin": self.margin,
-                "layout": self.layout,
-                "bar_category_gap": self.bar_category_gap,
-                "bar_gap": self.bar_gap,
-                "bar_size": self.bar_size,
-                "syncId": self.sync_id,
-                "syncMethod": self.sync_method,
-                "on_click": self.on_click.serialize() if self.on_click else None,
-                "on_mouse_enter": (
-                    self.on_mouse_enter.serialize() if self.on_mouse_enter else None
-                ),
-                "on_mouse_leave": (
-                    self.on_mouse_leave.serialize() if self.on_mouse_leave else None
-                ),
-                "on_mouse_move": (self.on_mouse_move.serialize() if self.on_mouse_move else None),
-            },
+            "props": props,
             "children": self._render_children(),
         }

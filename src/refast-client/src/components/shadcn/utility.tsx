@@ -342,7 +342,8 @@ export function Carousel({
     api.on('reInit', onSelect);
     api.on('select', onSelect);
     return () => {
-      api?.off('select', onSelect);
+      api.off('reInit', onSelect);
+      api.off('select', onSelect);
     };
   }, [api, onSelect]);
 
@@ -644,6 +645,12 @@ export interface InputOTPProps {
   autoFocus?: boolean;
 }
 
+function toOtpSlots(val: string | undefined, length: number): string[] {
+  const safeVal = typeof val === 'string' ? val.slice(0, length) : '';
+  const chars = safeVal.split('');
+  return chars.concat(Array(Math.max(0, length - chars.length)).fill(''));
+}
+
 export function InputOTP({
   maxLength = 6,
   value = '',
@@ -653,24 +660,43 @@ export function InputOTP({
   autoFocus,
   className,
 }: InputOTPProps) {
+  const safeMaxLength =
+    typeof maxLength === 'number' && Number.isFinite(maxLength)
+      ? Math.max(0, Math.floor(maxLength))
+      : 6;
+
+  const compiledPattern = React.useMemo(() => {
+    if (!pattern) return null;
+    try {
+      return new RegExp(pattern);
+    } catch {
+      return null;
+    }
+  }, [pattern]);
+
   const inputRefs = React.useRef<(HTMLInputElement | null)[]>([]);
-  const [values, setValues] = React.useState<string[]>(
-    value.split('').concat(Array(maxLength - value.length).fill(''))
+  const [values, setValues] = React.useState<string[]>(() =>
+    toOtpSlots(value, safeMaxLength)
   );
 
+  // Keep slots synchronized when controlled `value` or `maxLength` changes
+  React.useEffect(() => {
+    setValues(toOtpSlots(value, safeMaxLength));
+  }, [value, safeMaxLength]);
+
   const handleChange = (index: number, newValue: string) => {
-    const regex = new RegExp(pattern);
-    if (newValue && !regex.test(newValue)) return;
+    if (index < 0 || index >= safeMaxLength) return;
+    if (newValue && compiledPattern && !compiledPattern.test(newValue)) return;
 
     const newValues = [...values];
     newValues[index] = newValue.slice(-1);
     setValues(newValues);
 
-    const combinedValue = newValues.join('');
+    const combinedValue = newValues.join('').slice(0, safeMaxLength);
     onChange?.(combinedValue);
 
     // Move to next input
-    if (newValue && index < maxLength - 1) {
+    if (newValue && index < safeMaxLength - 1) {
       inputRefs.current[index + 1]?.focus();
     }
   };
@@ -682,23 +708,21 @@ export function InputOTP({
     if (e.key === 'ArrowLeft' && index > 0) {
       inputRefs.current[index - 1]?.focus();
     }
-    if (e.key === 'ArrowRight' && index < maxLength - 1) {
+    if (e.key === 'ArrowRight' && index < safeMaxLength - 1) {
       inputRefs.current[index + 1]?.focus();
     }
   };
 
   const handlePaste = (e: React.ClipboardEvent) => {
     e.preventDefault();
-    const pastedData = e.clipboardData.getData('text').slice(0, maxLength);
-    const regex = new RegExp(pattern);
-    
-    if (regex.test(pastedData)) {
-      const newValues = pastedData
-        .split('')
-        .concat(Array(maxLength - pastedData.length).fill(''));
+    if (safeMaxLength === 0) return;
+    const pastedData = e.clipboardData.getData('text').slice(0, safeMaxLength);
+
+    if (!compiledPattern || compiledPattern.test(pastedData)) {
+      const newValues = toOtpSlots(pastedData, safeMaxLength);
       setValues(newValues);
       onChange?.(pastedData);
-      inputRefs.current[Math.min(pastedData.length, maxLength - 1)]?.focus();
+      inputRefs.current[Math.min(pastedData.length, safeMaxLength - 1)]?.focus();
     }
   };
 
@@ -706,7 +730,7 @@ export function InputOTP({
     <div
       className={cn('flex items-center gap-2', className)}
     >
-      {Array.from({ length: maxLength }).map((_, index) => (
+      {Array.from({ length: safeMaxLength }).map((_, index) => (
         <React.Fragment key={index}>
           <input
             ref={el => {
@@ -717,7 +741,7 @@ export function InputOTP({
             autoComplete="one-time-code"
             disabled={disabled}
             autoFocus={autoFocus && index === 0}
-            value={values[index]}
+            value={values[index] ?? ''}
             onChange={(e) => handleChange(index, e.target.value)}
             onKeyDown={(e) => handleKeyDown(index, e)}
             onPaste={handlePaste}
@@ -729,7 +753,7 @@ export function InputOTP({
               'disabled:cursor-not-allowed disabled:opacity-50'
             )}
           />
-          {index === 2 && maxLength > 3 && (
+          {index === 2 && safeMaxLength > 3 && (
             <div className="text-muted-foreground">-</div>
           )}
         </React.Fragment>
@@ -934,8 +958,36 @@ function MonitorIcon({ className, size = 16 }: ThemeIconProps) {
  * Get the effective theme based on system preference
  */
 function getSystemTheme(): 'light' | 'dark' {
-  if (typeof window === 'undefined') return 'light';
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return 'light';
+  try {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  } catch {
+    return 'light';
+  }
+}
+
+/**
+ * Safely read from localStorage without throwing in sandboxed iframes or strict privacy modes.
+ */
+function safeStorageGet(key: string): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Safely write to localStorage without throwing in sandboxed iframes or strict privacy modes.
+ */
+function safeStorageSet(key: string, value: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Storage unavailable (sandboxed iframe, private browsing, quota exceeded)
+  }
 }
 
 /**
@@ -963,12 +1015,9 @@ export function ThemeSwitcher({
   ...props
 }: ThemeSwitcherProps) {
   const [theme, setThemeState] = React.useState<Theme>(() => {
-    // Try to get from localStorage
-    if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem(storageKey) as Theme | null;
-      if (stored && ['light', 'dark', 'system'].includes(stored)) {
-        return stored;
-      }
+    const stored = safeStorageGet(storageKey) as Theme | null;
+    if (stored && ['light', 'dark', 'system'].includes(stored)) {
+      return stored;
     }
     return defaultTheme;
   });
@@ -977,6 +1026,8 @@ export function ThemeSwitcher({
   const [isOpen, setIsOpen] = React.useState(false);
   const [dropdownSide, setDropdownSide] = React.useState<DropdownSide>('bottom');
   const containerRef = React.useRef<HTMLDivElement>(null);
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
+  const menuRef = React.useRef<HTMLDivElement>(null);
 
   // Apply theme on mount and when theme changes
   React.useEffect(() => {
@@ -986,7 +1037,7 @@ export function ThemeSwitcher({
 
   // Listen for system theme changes
   React.useEffect(() => {
-    if (theme !== 'system') return;
+    if (theme !== 'system' || typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
 
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
     const handleChange = () => applyTheme('system');
@@ -1002,21 +1053,53 @@ export function ThemeSwitcher({
       setDropdownSide(resolveDropdownSide(containerRef.current, 220));
     };
 
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setIsOpen(false);
+        triggerRef.current?.focus();
+        return;
+      }
+
+      if (!menuRef.current) return;
+      const items = Array.from(
+        menuRef.current.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+      );
+      if (items.length === 0) return;
+
+      const activeIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        const nextIdx = activeIdx < 0 ? 0 : (activeIdx + 1) % items.length;
+        items[nextIdx]?.focus();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        const prevIdx = activeIdx <= 0 ? items.length - 1 : activeIdx - 1;
+        items[prevIdx]?.focus();
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        items[0]?.focus();
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        items[items.length - 1]?.focus();
+      }
+    };
+
     updateDropdownSide();
     window.addEventListener('resize', updateDropdownSide);
     window.addEventListener('scroll', updateDropdownSide, true);
+    document.addEventListener('keydown', handleKeyDown);
 
     return () => {
       window.removeEventListener('resize', updateDropdownSide);
       window.removeEventListener('scroll', updateDropdownSide, true);
+      document.removeEventListener('keydown', handleKeyDown);
     };
   }, [isOpen, mode]);
 
   const setTheme = React.useCallback((newTheme: Theme) => {
     setThemeState(newTheme);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(storageKey, newTheme);
-    }
+    safeStorageSet(storageKey, newTheme);
     onChange?.(newTheme);
   }, [storageKey, onChange]);
 
@@ -1097,6 +1180,7 @@ export function ThemeSwitcher({
   return (
     <div className={cn('relative', className)} {...props} ref={containerRef}>
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setIsOpen(!isOpen)}
         className={cn(
@@ -1126,6 +1210,7 @@ export function ThemeSwitcher({
           />
           
           <div
+            ref={menuRef}
             className={cn(
               'absolute right-0 z-50 min-w-[8rem]',
               'rounded-md border bg-popover p-1 text-popover-foreground shadow-md',
@@ -1197,6 +1282,38 @@ export function ThemeSwitcher({
 // Iframe
 // ============================================================================
 
+/**
+ * Validate an Iframe `src` URL.
+ * Allows only `http:`, `https:`, or relative `/` paths (rejecting `//`, `/\`,
+ * `javascript:`, `vbscript:`, `data:`, `blob:`, etc.).
+ */
+export function sanitizeIframeSrc(src?: string): string | undefined {
+  if (typeof src !== 'string') return undefined;
+  // eslint-disable-next-line no-control-regex
+  const cleaned = src.replace(/[\u0000-\u001F\u007F]+/g, '').trim();
+  if (!cleaned) return undefined;
+
+  // Reject protocol-relative // and backslash-prefixed /\ tricks
+  if (/^\/[\\/]/.test(cleaned)) {
+    return undefined;
+  }
+
+  // Allow relative paths starting with a single /
+  if (cleaned.startsWith('/')) {
+    return cleaned;
+  }
+
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return cleaned;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 export interface IframeProps extends BaseProps {
   src?: string;
   srcdoc?: string;
@@ -1204,6 +1321,8 @@ export interface IframeProps extends BaseProps {
   name?: string;
   allow?: string;
   sandbox?: string;
+  /** Explicit opt-in required to render `srcdoc` when sandbox is empty/disabled or combines `allow-scripts` with `allow-same-origin`. */
+  allowUnsafeSrcdoc?: boolean;
   referrerPolicy?: React.HTMLAttributeReferrerPolicy;
   loading?: 'lazy' | 'eager';
   width?: string | number;
@@ -1220,6 +1339,7 @@ export function Iframe({
   name,
   allow,
   sandbox,
+  allowUnsafeSrcdoc = false,
   referrerPolicy,
   loading = 'lazy',
   width,
@@ -1234,16 +1354,39 @@ export function Iframe({
     ...style,
   };
 
+  // Default to a restrictive sandbox (`allow-scripts` only, opaque origin) when omitted.
+  const effectiveSandbox =
+    sandbox === undefined || sandbox === null ? 'allow-scripts' : sandbox;
+
+  const safeSrc = sanitizeIframeSrc(src);
+
+  // Disallow `srcdoc` when sandbox is empty/disabled or combines allow-scripts + allow-same-origin
+  // unless explicitly opted in.
+  const sandboxTokens = new Set(
+    effectiveSandbox.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  );
+  const isSandboxEmpty = effectiveSandbox.trim() === '';
+  const combinesScriptsAndSameOrigin =
+    sandboxTokens.has('allow-scripts') && sandboxTokens.has('allow-same-origin');
+
+  let safeSrcdoc: string | undefined = srcdoc;
+  if (srcdoc !== undefined && !allowUnsafeSrcdoc && (isSandboxEmpty || combinesScriptsAndSameOrigin)) {
+    console.warn(
+      '[Refast] Blocked Iframe srcdoc because sandbox is empty or combines allow-scripts with allow-same-origin. Pass allowUnsafeSrcdoc to explicitly opt in.'
+    );
+    safeSrcdoc = undefined;
+  }
+
   return (
     <iframe
       id={id}
       className={cn('border-0', className)}
-      src={src}
-      srcDoc={srcdoc}
+      src={safeSrc}
+      srcDoc={safeSrcdoc}
       title={title}
       name={name}
       allow={allow}
-      sandbox={sandbox}
+      sandbox={effectiveSandbox}
       referrerPolicy={referrerPolicy}
       loading={loading}
       style={iframeStyle}

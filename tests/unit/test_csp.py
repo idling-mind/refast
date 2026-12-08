@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from refast.security.csp import ContentSecurityPolicy
 
 
@@ -279,3 +281,129 @@ class TestContentSecurityPolicyWithNonce:
         # Each directive should have nonce only once
         assert new_csp.script_src.count("'nonce-existing'") == 1
         assert new_csp.style_src.count("'nonce-existing'") == 1
+
+    def test_with_nonce_shallow_copies_all_lists(self) -> None:
+        """Test that mutating any list on the returned CSP does not mutate the original."""
+        csp = ContentSecurityPolicy(
+            default_src=["'self'"],
+            script_src=["'self'"],
+            style_src=["'self'"],
+            img_src=["'self'", "data:"],
+            font_src=["'self'"],
+            connect_src=["'self'", "wss:"],
+            media_src=["'self'"],
+            object_src=["'none'"],
+            frame_src=["'self'"],
+            frame_ancestors=["'self'"],
+            base_uri=["'self'"],
+            form_action=["'self'"],
+        )
+        new_csp = csp.with_nonce("nonce123")
+
+        for attr in (
+            "default_src",
+            "script_src",
+            "style_src",
+            "img_src",
+            "font_src",
+            "connect_src",
+            "media_src",
+            "object_src",
+            "frame_src",
+            "frame_ancestors",
+            "base_uri",
+            "form_action",
+        ):
+            orig_list = getattr(csp, attr)
+            new_list = getattr(new_csp, attr)
+            assert new_list is not orig_list
+            new_list.append("https://mutated.example.com")
+            assert "https://mutated.example.com" not in orig_list
+
+
+class TestContentSecurityPolicyHardening:
+    """Tests for CSP injection validation and nonce-based Refast preset."""
+
+    def test_for_refast_includes_base_uri_and_object_src(self) -> None:
+        """Test for_refast always includes base-uri 'self' and object-src 'none'."""
+        csp = ContentSecurityPolicy.for_refast()
+        header = csp.to_header()
+
+        assert "base-uri 'self'" in header
+        assert "object-src 'none'" in header
+
+    def test_for_refast_with_nonce_omits_unsafe_inline_in_scripts(self) -> None:
+        """Test for_refast(nonce=...) uses strict nonce in script-src without 'unsafe-inline'."""
+        csp = ContentSecurityPolicy.for_refast(nonce="abcDEF123_-")
+        header = csp.to_header()
+
+        assert "script-src 'self' 'nonce-abcDEF123_-'" in header
+        assert "style-src 'self' 'unsafe-inline'" in header
+        script_directive = next(
+            p.strip() for p in header.split(";") if p.strip().startswith("script-src")
+        )
+        assert "'unsafe-inline'" not in script_directive
+        assert "base-uri 'self'" in header
+        assert "object-src 'none'" in header
+
+    @pytest.mark.parametrize(
+        "bad_token",
+        [
+            "'self'; script-src 'unsafe-inline'",
+            "https://example.com,https://evil.com",
+            "https://example.com\r\nX-Injected: 1",
+            "https://example.com\nfoo",
+            "https://example.com\x00",
+            "'self' https://evil.com",
+            "",
+        ],
+    )
+    def test_rejects_injection_in_directive_tokens(self, bad_token: str) -> None:
+        """Test directive tokens containing injection characters are rejected."""
+        with pytest.raises(ValueError):
+            ContentSecurityPolicy(script_src=[bad_token])
+
+    def test_rejects_post_construction_mutation_in_to_header(self) -> None:
+        """Test mutating directive list after init is still caught by to_header()."""
+        csp = ContentSecurityPolicy(script_src=["'self'"])
+        assert csp.script_src is not None
+        csp.script_src.append("https://ok.com; evil-directive *")
+
+        with pytest.raises(ValueError):
+            csp.to_header()
+
+    @pytest.mark.parametrize(
+        "bad_value",
+        [
+            "https://example.com/report; default-src *",
+            "https://example.com/report\r\nSet-Cookie: a=b",
+            "https://example.com/report,foo",
+            "https://example.com/report foo",
+            "",
+        ],
+    )
+    def test_rejects_injection_in_report_uri_and_report_to(self, bad_value: str) -> None:
+        """Test report_uri and report_to reject injection characters."""
+        with pytest.raises(ValueError):
+            ContentSecurityPolicy(report_uri=bad_value)
+        with pytest.raises(ValueError):
+            ContentSecurityPolicy(report_to=bad_value)
+
+    @pytest.mark.parametrize(
+        "bad_nonce",
+        [
+            "",
+            "abc' 'unsafe-inline",
+            "abc; script-src *",
+            "abc\r\nX-Evil: 1",
+            "abc def",
+            "abc,def",
+        ],
+    )
+    def test_rejects_invalid_nonce(self, bad_nonce: str) -> None:
+        """Test invalid nonces are rejected by with_nonce() and for_refast(nonce=...)."""
+        csp = ContentSecurityPolicy()
+        with pytest.raises(ValueError):
+            csp.with_nonce(bad_nonce)
+        with pytest.raises(ValueError):
+            ContentSecurityPolicy.for_refast(nonce=bad_nonce)

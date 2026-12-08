@@ -2,7 +2,7 @@
 
 from typing import Any, Literal
 
-from refast.components.base import ChildrenType, Component, ComponentSize
+from refast.components.base import ChildrenType, Component, ComponentSize, serialize_action
 
 
 class Button(Component):
@@ -87,7 +87,7 @@ class Button(Component):
         }
 
         if self.on_click:
-            props["on_click"] = self.on_click.serialize()
+            props["on_click"] = serialize_action(self.on_click)
 
         props.update(self._serialize_extra_props())
 
@@ -159,7 +159,7 @@ class IconButton(Component):
         }
 
         if self.on_click:
-            props["on_click"] = self.on_click.serialize()
+            props["on_click"] = serialize_action(self.on_click)
 
         props.update(self._serialize_extra_props())
 

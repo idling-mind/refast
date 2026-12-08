@@ -27,13 +27,59 @@ Example:
 
     # Use preset policies
     strict_csp = ContentSecurityPolicy.strict()
-    refast_csp = ContentSecurityPolicy.for_refast()
+    refast_csp = ContentSecurityPolicy.for_refast(nonce="abc123")
     ```
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
+
+# Matches any ASCII control char, whitespace, semicolon, or comma
+_FORBIDDEN_TOKEN_CHARS_RE = re.compile(r"[\x00-\x1f\x7f\s;,]")
+# Valid CSP nonce value (base64 / base64url characters only)
+_VALID_NONCE_RE = re.compile(r"\A[A-Za-z0-9+/=_-]+\Z")
+
+_DIRECTIVE_MAP: dict[str, str] = {
+    "default_src": "default-src",
+    "script_src": "script-src",
+    "style_src": "style-src",
+    "img_src": "img-src",
+    "font_src": "font-src",
+    "connect_src": "connect-src",
+    "media_src": "media-src",
+    "object_src": "object-src",
+    "frame_src": "frame-src",
+    "frame_ancestors": "frame-ancestors",
+    "base_uri": "base-uri",
+    "form_action": "form-action",
+}
+
+
+def _validate_token(token: str, directive: str) -> str:
+    """Validate a single CSP directive token against header/directive injection."""
+    if not isinstance(token, str) or not token:
+        raise ValueError(f"CSP directive '{directive}' contains an empty or non-string token")
+    if _FORBIDDEN_TOKEN_CHARS_RE.search(token):
+        raise ValueError(
+            f"CSP directive '{directive}' contains forbidden characters in token {token!r}"
+        )
+    return token
+
+
+def _validate_nonce(nonce: str) -> str:
+    """Validate a CSP nonce value."""
+    if not isinstance(nonce, str) or not nonce or not _VALID_NONCE_RE.match(nonce):
+        raise ValueError(
+            "CSP nonce must be a non-empty string containing only base64/base64url characters"
+        )
+    return nonce
+
+
+def _copy_list(values: list[str] | None) -> list[str] | None:
+    """Return a shallow copy of a directive list, or None."""
+    return list(values) if values is not None else None
 
 
 @dataclass
@@ -43,23 +89,6 @@ class ContentSecurityPolicy:
 
     CSP helps prevent XSS and data injection attacks by controlling
     which resources can be loaded by the browser.
-
-    Example:
-        ```python
-        csp = ContentSecurityPolicy(
-            default_src=["'self'"],
-            script_src=["'self'", "'unsafe-inline'"],
-            style_src=["'self'", "'unsafe-inline'"],
-            connect_src=["'self'", "wss:"],
-            img_src=["'self'", "data:", "https:"],
-        )
-
-        # Get header value
-        header = csp.to_header()
-
-        # Apply to response
-        response.headers["Content-Security-Policy"] = header
-        ```
 
     Attributes:
         default_src: Default source for all resource types
@@ -97,32 +126,39 @@ class ContentSecurityPolicy:
     upgrade_insecure_requests: bool = False
     block_all_mixed_content: bool = False
 
+    def __post_init__(self) -> None:
+        self._validate()
+
+    def _validate(self) -> None:
+        """Validate all configured directives, report_uri, and report_to."""
+        for attr, directive in _DIRECTIVE_MAP.items():
+            value = getattr(self, attr)
+            if value is not None:
+                for token in value:
+                    _validate_token(token, directive)
+
+        if self.report_uri is not None:
+            _validate_token(self.report_uri, "report-uri")
+
+        if self.report_to is not None:
+            _validate_token(self.report_to, "report-to")
+
     def to_header(self) -> str:
         """
         Generate the CSP header value.
 
         Returns:
             CSP header string with all configured directives
+
+        Raises:
+            ValueError: If any directive token, report_uri, or report_to contains
+                invalid or injection characters.
         """
+        self._validate()
+
         directives: list[str] = []
 
-        # Map Python attribute names to CSP directive names
-        directive_map = {
-            "default_src": "default-src",
-            "script_src": "script-src",
-            "style_src": "style-src",
-            "img_src": "img-src",
-            "font_src": "font-src",
-            "connect_src": "connect-src",
-            "media_src": "media-src",
-            "object_src": "object-src",
-            "frame_src": "frame-src",
-            "frame_ancestors": "frame-ancestors",
-            "base_uri": "base-uri",
-            "form_action": "form-action",
-        }
-
-        for attr, directive in directive_map.items():
+        for attr, directive in _DIRECTIVE_MAP.items():
             value = getattr(self, attr)
             if value:
                 directives.append(f"{directive} {' '.join(value)}")
@@ -160,6 +196,7 @@ class ContentSecurityPolicy:
             img_src=["'self'"],
             font_src=["'self'"],
             connect_src=["'self'"],
+            object_src=["'none'"],
             frame_ancestors=["'none'"],
             form_action=["'self'"],
             base_uri=["'self'"],
@@ -167,28 +204,41 @@ class ContentSecurityPolicy:
         )
 
     @classmethod
-    def for_refast(cls) -> ContentSecurityPolicy:
+    def for_refast(cls, nonce: str | None = None) -> ContentSecurityPolicy:
         """
         Create a CSP policy suitable for Refast applications.
 
-        This policy allows:
-        - Same-origin resources
-        - Inline scripts/styles (needed for React)
-        - WebSocket connections
-        - Data URIs for images
-        - External HTTPS images and fonts
+        When ``nonce`` is provided, uses ``'nonce-<nonce>'`` in ``script-src``
+        (without ``'unsafe-inline'``) while keeping ``style-src 'self' 'unsafe-inline'``
+        so React inline ``style`` props and UI libraries (Radix/Sonner) work without
+        CSP violations. Always restricts ``base-uri`` to ``'self'`` and ``object-src``
+        to ``'none'``.
+
+        Args:
+            nonce: Optional per-request cryptographic nonce (without ``'nonce-'`` prefix).
 
         Returns:
             ContentSecurityPolicy configured for Refast
         """
+        if nonce is not None:
+            _validate_nonce(nonce)
+            nonce_token = f"'nonce-{nonce}'"
+            script_src = ["'self'", nonce_token]
+            style_src = ["'self'", "'unsafe-inline'"]
+        else:
+            script_src = ["'self'", "'unsafe-inline'"]
+            style_src = ["'self'", "'unsafe-inline'"]
+
         return cls(
             default_src=["'self'"],
-            script_src=["'self'", "'unsafe-inline'"],  # Needed for React
-            style_src=["'self'", "'unsafe-inline'"],
+            script_src=script_src,
+            style_src=style_src,
             img_src=["'self'", "data:", "https:"],
             font_src=["'self'", "https:"],
-            connect_src=["'self'", "wss:", "ws:"],  # WebSocket
+            connect_src=["'self'", "wss:", "ws:"],
+            object_src=["'none'"],
             frame_ancestors=["'self'"],
+            base_uri=["'self'"],
             form_action=["'self'"],
         )
 
@@ -214,39 +264,44 @@ class ContentSecurityPolicy:
 
     def with_nonce(self, nonce: str) -> ContentSecurityPolicy:
         """
-        Create a copy of this policy with a script nonce.
+        Create a copy of this policy with a script and style nonce.
 
-        Adds the nonce to script-src and style-src directives.
+        Adds the nonce to script-src and style-src directives and shallow-copies
+        all directive lists so mutating the returned policy cannot mutate the original.
 
         Args:
             nonce: The nonce value (without 'nonce-' prefix)
 
         Returns:
             New ContentSecurityPolicy with nonce added
+
+        Raises:
+            ValueError: If ``nonce`` contains invalid characters or is empty.
         """
+        _validate_nonce(nonce)
         nonce_value = f"'nonce-{nonce}'"
 
-        new_script_src = list(self.script_src or self.default_src)
+        new_script_src = list(self.script_src if self.script_src is not None else self.default_src)
         if nonce_value not in new_script_src:
             new_script_src.append(nonce_value)
 
-        new_style_src = list(self.style_src or self.default_src)
+        new_style_src = list(self.style_src if self.style_src is not None else self.default_src)
         if nonce_value not in new_style_src:
             new_style_src.append(nonce_value)
 
         return ContentSecurityPolicy(
-            default_src=self.default_src,
+            default_src=list(self.default_src),
             script_src=new_script_src,
             style_src=new_style_src,
-            img_src=self.img_src,
-            font_src=self.font_src,
-            connect_src=self.connect_src,
-            media_src=self.media_src,
-            object_src=self.object_src,
-            frame_src=self.frame_src,
-            frame_ancestors=self.frame_ancestors,
-            base_uri=self.base_uri,
-            form_action=self.form_action,
+            img_src=_copy_list(self.img_src),
+            font_src=_copy_list(self.font_src),
+            connect_src=_copy_list(self.connect_src),
+            media_src=_copy_list(self.media_src),
+            object_src=_copy_list(self.object_src),
+            frame_src=_copy_list(self.frame_src),
+            frame_ancestors=_copy_list(self.frame_ancestors),
+            base_uri=_copy_list(self.base_uri),
+            form_action=_copy_list(self.form_action),
             report_uri=self.report_uri,
             report_to=self.report_to,
             upgrade_insecure_requests=self.upgrade_insecure_requests,

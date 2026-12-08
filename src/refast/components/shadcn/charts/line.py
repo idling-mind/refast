@@ -2,7 +2,7 @@
 
 from typing import Any, Literal
 
-from refast.components.base import ChildrenType, Component
+from refast.components.base import ChildrenType, Component, serialize_action
 from refast.components.shadcn.charts.base import SeriesMixin
 from refast.context import Callback
 
@@ -46,11 +46,18 @@ class LineChart(Component):
         on_mouse_move: Callback | None = None,
         children: ChildrenType = None,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.data = data
         self.margin = margin or {"top": 10, "right": 10, "left": 10, "bottom": 0}
         self.layout = layout
@@ -64,24 +71,24 @@ class LineChart(Component):
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
+        props: dict[str, Any] = {
+            "data": self.data,
+            "margin": self.margin,
+            "layout": self.layout,
+            "syncId": self.sync_id,
+            "syncMethod": self.sync_method,
+            "on_click": serialize_action(self.on_click),
+            "on_mouse_enter": serialize_action(self.on_mouse_enter),
+            "on_mouse_leave": serialize_action(self.on_mouse_leave),
+            "on_mouse_move": serialize_action(self.on_mouse_move),
+            **self._serialize_extra_props(),
+        }
+        if self.class_name:
+            props["class_name"] = self.class_name
         return {
             "type": self.component_type,
             "id": self.id,
-            "props": {
-                "data": self.data,
-                "margin": self.margin,
-                "layout": self.layout,
-                "syncId": self.sync_id,
-                "syncMethod": self.sync_method,
-                "on_click": self.on_click.serialize() if self.on_click else None,
-                "on_mouse_enter": (
-                    self.on_mouse_enter.serialize() if self.on_mouse_enter else None
-                ),
-                "on_mouse_leave": (
-                    self.on_mouse_leave.serialize() if self.on_mouse_leave else None
-                ),
-                "on_mouse_move": (self.on_mouse_move.serialize() if self.on_mouse_move else None),
-            },
+            "props": props,
             "children": self._render_children(),
         }
 
@@ -144,11 +151,18 @@ class Line(SeriesMixin, Component):
         animation_easing: str = "ease",
         hide: bool = False,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.data_key = data_key
         self.label = label
         self.color = color
@@ -172,29 +186,32 @@ class Line(SeriesMixin, Component):
         self.hide = hide
 
     def render(self) -> dict[str, Any]:
+        props: dict[str, Any] = {
+            "data_key": self.data_key,
+            "type": self.type,
+            "stroke": self.stroke,
+            "stroke_width": self.stroke_width,
+            "dot": self.dot,
+            "activeDot": self.active_dot,
+            "connectNulls": self.connect_nulls,
+            "x_axis_id": self.x_axis_id,
+            "y_axis_id": self.y_axis_id,
+            "legend_type": self.legend_type,
+            "name": self.name,
+            "unit": self.unit,
+            "label": self.line_label,
+            "stroke_dasharray": self.stroke_dasharray,
+            "isAnimationActive": self.is_animation_active,
+            "animationBegin": self.animation_begin,
+            "animation_duration": self.animation_duration,
+            "animationEasing": self.animation_easing,
+            "hide": self.hide,
+            **self._serialize_extra_props(),
+        }
+        if self.class_name:
+            props["class_name"] = self.class_name
         return {
             "type": self.component_type,
             "id": self.id,
-            "props": {
-                "data_key": self.data_key,
-                "type": self.type,
-                "stroke": self.stroke,
-                "stroke_width": self.stroke_width,
-                "dot": self.dot,
-                "activeDot": self.active_dot,
-                "connectNulls": self.connect_nulls,
-                "x_axis_id": self.x_axis_id,
-                "y_axis_id": self.y_axis_id,
-                "legend_type": self.legend_type,
-                "name": self.name,
-                "unit": self.unit,
-                "label": self.line_label,
-                "stroke_dasharray": self.stroke_dasharray,
-                "isAnimationActive": self.is_animation_active,
-                "animationBegin": self.animation_begin,
-                "animation_duration": self.animation_duration,
-                "animationEasing": self.animation_easing,
-                "hide": self.hide,
-                **self.extra_props,
-            },
+            "props": props,
         }

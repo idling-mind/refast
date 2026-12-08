@@ -2,7 +2,7 @@
 
 from typing import Any, Literal
 
-from refast.components.base import ChildrenType, Component
+from refast.components.base import ChildrenType, Component, serialize_action
 from refast.context import Callback
 
 
@@ -34,11 +34,18 @@ class FunnelChart(Component):
         on_mouse_enter: Callback | None = None,
         on_mouse_leave: Callback | None = None,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.margin = margin or {"top": 5, "right": 5, "left": 5, "bottom": 5}
         self.on_click = on_click
         self.on_mouse_enter = on_mouse_enter
@@ -47,19 +54,19 @@ class FunnelChart(Component):
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
+        props: dict[str, Any] = {
+            "margin": self.margin,
+            "on_click": serialize_action(self.on_click),
+            "on_mouse_enter": serialize_action(self.on_mouse_enter),
+            "on_mouse_leave": serialize_action(self.on_mouse_leave),
+            **self._serialize_extra_props(),
+        }
+        if self.class_name:
+            props["class_name"] = self.class_name
         return {
             "type": self.component_type,
             "id": self.id,
-            "props": {
-                "margin": self.margin,
-                "on_click": self.on_click.serialize() if self.on_click else None,
-                "on_mouse_enter": (
-                    self.on_mouse_enter.serialize() if self.on_mouse_enter else None
-                ),
-                "on_mouse_leave": (
-                    self.on_mouse_leave.serialize() if self.on_mouse_leave else None
-                ),
-            },
+            "props": props,
             "children": self._render_children(),
         }
 
@@ -103,11 +110,18 @@ class Funnel(Component):
         hide: bool = False,
         children: ChildrenType = None,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         # Auto-inject fill colors by index when data items have no fill
         if data and not any("fill" in item for item in data):
             self.data = [
@@ -131,24 +145,27 @@ class Funnel(Component):
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
+        props: dict[str, Any] = {
+            "data": self.data,
+            "data_key": self.data_key,
+            "name_key": self.name_key,
+            "activeShape": self.active_shape,
+            "label": self.label,
+            "legend_type": self.legend_type,
+            "lastShapeType": self.last_shape_type,
+            "reversed": self.reversed,
+            "isAnimationActive": self.is_animation_active,
+            "animationBegin": self.animation_begin,
+            "animation_duration": self.animation_duration,
+            "animationEasing": self.animation_easing,
+            "hide": self.hide,
+            **self._serialize_extra_props(),
+        }
+        if self.class_name:
+            props["class_name"] = self.class_name
         return {
             "type": self.component_type,
             "id": self.id,
-            "props": {
-                "data": self.data,
-                "data_key": self.data_key,
-                "name_key": self.name_key,
-                "activeShape": self.active_shape,
-                "label": self.label,
-                "legend_type": self.legend_type,
-                "lastShapeType": self.last_shape_type,
-                "reversed": self.reversed,
-                "isAnimationActive": self.is_animation_active,
-                "animationBegin": self.animation_begin,
-                "animation_duration": self.animation_duration,
-                "animationEasing": self.animation_easing,
-                "hide": self.hide,
-                **self.extra_props,
-            },
+            "props": props,
             "children": self._render_children(),
         }

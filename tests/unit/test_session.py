@@ -2,7 +2,10 @@
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from refast.session.session import Session, SessionData
+from refast.session.stores.memory import MemorySessionStore
 
 
 def _now_utc() -> datetime:
@@ -236,3 +239,156 @@ class TestSession:
         """Test session update time."""
         session = Session()
         assert isinstance(session.updated_at, datetime)
+
+
+class TestSessionSecurityAndLifecycle:
+    """Tests for session entropy, rotation, destroy, nested mutations, and TTL."""
+
+    def test_session_id_has_256_bit_entropy(self):
+        """Session IDs should use secrets.token_urlsafe(32) (~43 URL-safe chars)."""
+        s = Session()
+        assert len(s.id) >= 43
+        assert "-" in s.id or "_" in s.id or s.id.isalnum()
+
+    def test_from_dict_deep_copies_data(self):
+        """Mutating source dict after from_dict must not mutate SessionData."""
+        now = _now_utc()
+        raw = {
+            "id": "session_id_1234567890",
+            "data": {"nested": [1, 2]},
+            "created_at": now.isoformat(),
+            "updated_at": now.isoformat(),
+            "expires_at": None,
+        }
+        sd = SessionData.from_dict(raw)
+        raw["data"]["nested"].append(999)
+        assert sd.data["nested"] == [1, 2]
+
+    @pytest.mark.parametrize(
+        "bad_payload",
+        [
+            "not-a-dict",
+            None,
+            123,
+            {},
+            {
+                "id": "",
+                "created_at": "2026-01-01T00:00:00+00:00",
+                "updated_at": "2026-01-01T00:00:00+00:00",
+            },
+            {
+                "id": 123,
+                "created_at": "2026-01-01T00:00:00+00:00",
+                "updated_at": "2026-01-01T00:00:00+00:00",
+            },
+            {"id": "valid-id", "created_at": "bad-date", "updated_at": "2026-01-01T00:00:00+00:00"},
+            {"id": "valid-id", "created_at": "2026-01-01T00:00:00+00:00"},
+            {
+                "id": "valid-id",
+                "created_at": "2026-01-01T00:00:00+00:00",
+                "updated_at": "2026-01-01T00:00:00+00:00",
+                "expires_at": "not-a-date",
+            },
+            {
+                "id": "valid-id",
+                "created_at": "2026-01-01T00:00:00+00:00",
+                "updated_at": "2026-01-01T00:00:00+00:00",
+                "data": ["not", "a", "dict"],
+            },
+            {
+                "id": "valid-id",
+                "created_at": "2026-01-01T00:00:00+00:00",
+                "updated_at": "2026-01-01T00:00:00+00:00",
+                "_version": -1,
+            },
+        ],
+    )
+    def test_from_dict_rejects_corrupted_payloads(self, bad_payload):
+        """SessionData.from_dict raises clean ValueError on malformed inputs."""
+        with pytest.raises(ValueError):
+            SessionData.from_dict(bad_payload)  # type: ignore[arg-type]
+
+    @pytest.mark.asyncio
+    async def test_nested_mutation_detected_as_modified(self):
+        """In-place nested list/dict mutations must mark session as modified."""
+        store = MemorySessionStore()
+        sd = SessionData(data={"items": ["a"], "meta": {"role": "user"}})
+        session = Session(sd, store=store, is_new=False)
+        assert not session.is_modified
+
+        session.get("items").append("b")
+        assert session.is_modified
+
+        await session.save(ttl=120)
+        assert not session.is_modified
+
+        stored = await store.get(session.id)
+        assert stored is not None
+        assert stored["data"]["items"] == ["a", "b"]
+
+        session.get("meta")["role"] = "admin"
+        assert session.is_modified
+
+    @pytest.mark.asyncio
+    async def test_regenerate_rotates_id_and_deletes_old(self):
+        """regenerate() removes old session ID, generates new ID, and marks rotated."""
+        store = MemorySessionStore()
+        session = Session(store=store)
+        session.set("user", "alice")
+        await session.save(ttl=300)
+        old_id = session.id
+        assert await store.exists(old_id)
+
+        new_id = await session.regenerate()
+        assert new_id != old_id
+        assert session.id == new_id
+        assert session.is_modified is True
+        assert session._rotated is True
+        assert not await store.exists(old_id)
+        assert session.get("user") == "alice"
+
+        await session.save(ttl=300)
+        assert await store.exists(new_id)
+        assert not session.is_modified
+
+    @pytest.mark.asyncio
+    async def test_destroy_prevents_resurrection(self):
+        """destroy() deletes session, marks is_destroyed, and save() will not re-save it."""
+        store = MemorySessionStore()
+        session = Session(store=store)
+        session.set("user", "alice")
+        await session.save(ttl=300)
+        sid = session.id
+        assert await store.exists(sid)
+
+        await session.destroy()
+        assert session.is_destroyed is True
+        assert session.is_modified is False
+        assert session.keys() == []
+        assert not await store.exists(sid)
+
+        # Calling save() afterwards must be a no-op (no resurrection)
+        await session.save(ttl=300)
+        assert not await store.exists(sid)
+
+    @pytest.mark.asyncio
+    async def test_save_passes_ttl_and_respects_expires_at(self):
+        """save(ttl=...) passes explicit TTL or derives TTL from expires_at."""
+        recorded_ttls: list[int | None] = []
+
+        class RecordingStore(MemorySessionStore):
+            async def set(self, session_id, data, ttl=None):
+                recorded_ttls.append(ttl)
+                await super().set(session_id, data, ttl=ttl)
+
+        store = RecordingStore()
+        session = Session(store=store)
+        session.set("a", 1)
+        await session.save(ttl=450)
+        assert recorded_ttls[-1] == 450
+
+        session.set_expiry(120)
+        await session.save(ttl=999)
+        assert recorded_ttls[-1] is not None
+        assert 115 <= recorded_ttls[-1] <= 120
+

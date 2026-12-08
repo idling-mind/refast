@@ -1,11 +1,15 @@
 """Main RefastApp class."""
 
+import inspect
 import logging
+import os
 import re
-from collections.abc import Callable
+import secrets
+import warnings
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from fastapi import APIRouter
+from fastapi import APIRouter, FastAPI, WebSocket
 
 from refast.events.manager import EventManager
 from refast.router import RefastRouter
@@ -15,6 +19,7 @@ from refast.utils.temp_file_store import MemoryFileStore, TempFileStore
 if TYPE_CHECKING:
     from refast.context import Context
     from refast.extensions import Extension
+    from refast.session.stores.base import SessionStore
 
 PageFunc = TypeVar("PageFunc", bound=Callable[..., Any])
 
@@ -110,6 +115,10 @@ class RefastApp:
         max_upload_files: int = 20,
         max_upload_size: int | None = None,
         client_mode: str = "full",
+        allowed_origins: list[str] | None = None,
+        ws_auth_hook: Callable[[WebSocket], Awaitable[bool] | bool] | None = None,
+        max_ws_message_bytes: int = 1_048_576,
+        max_concurrent_callbacks: int = 32,
     ):
         if client_mode not in ("full", "core"):
             raise ValueError("client_mode must be 'full' or 'core'")
@@ -120,6 +129,14 @@ class RefastApp:
         self.secret_key = secret_key
         self.debug = debug
         self.favicon = favicon
+
+        # WebSocket security and concurrency controls
+        self.allowed_origins: list[str] | None = (
+            list(allowed_origins) if allowed_origins is not None else None
+        )
+        self.ws_auth_hook = ws_auth_hook
+        self.max_ws_message_bytes: int = max_ws_message_bytes
+        self.max_concurrent_callbacks: int = max_concurrent_callbacks
 
         self.preloaded_features = preloaded_features
         self.lazy_features = lazy_features
@@ -147,6 +164,7 @@ class RefastApp:
         # Entries: (compiled_pattern, param_types_dict, handler)
         self._page_patterns: list[tuple[re.Pattern[str], dict[str, type], Callable]] = []
         self.events = EventManager(app=self)
+        self._client_allowed_events: set[str] = set()
         self._router: RefastRouter | None = None
         self._extensions: dict[str, Extension] = {}
 
@@ -170,6 +188,153 @@ class RefastApp:
         if self._router is None:
             self._router = RefastRouter(self)
         return self._router.api_router
+
+    def _warn_if_multiworker_memory_stores(
+        self,
+        session_store: "SessionStore | None",
+    ) -> None:
+        """Emit a UserWarning if in-memory stores are used when WEB_CONCURRENCY > 1."""
+        raw_concurrency = os.environ.get("WEB_CONCURRENCY", "").strip()
+        try:
+            workers = int(raw_concurrency) if raw_concurrency else 1
+        except ValueError:
+            workers = 1
+
+        if workers <= 1:
+            return
+
+        from refast.session.stores.memory import MemorySessionStore
+
+        if session_store is not None and isinstance(session_store, MemorySessionStore):
+            warnings.warn(
+                f"MemorySessionStore is configured with WEB_CONCURRENCY={workers}. "
+                "In-memory sessions are not shared across worker processes; "
+                "use RedisSessionStore or another shared SessionStore in "
+                "multi-worker deployments.",
+                UserWarning,
+                stacklevel=3,
+            )
+
+        if isinstance(self.file_store, MemoryFileStore):
+            warnings.warn(
+                f"MemoryFileStore is configured with WEB_CONCURRENCY={workers}. "
+                "In-memory uploaded files are not shared across worker processes; "
+                "use DiskFileStore or an external shared file store in "
+                "multi-worker deployments.",
+                UserWarning,
+                stacklevel=3,
+            )
+
+    def mount_to(
+        self,
+        fastapi_app: FastAPI,
+        *,
+        prefix: str = "",
+        enable_security: bool = True,
+        enable_sessions: bool = True,
+        session_store: "SessionStore | None" = None,
+        security_kwargs: dict[str, Any] | None = None,
+        session_kwargs: dict[str, Any] | None = None,
+    ) -> FastAPI:
+        """Mount this RefastApp onto an existing FastAPI application with middleware.
+
+        Includes ``self.router`` under *prefix* and attaches pure-ASGI
+        :class:`~refast.security.SecurityMiddleware` (inner) and
+        :class:`~refast.session.SessionMiddleware` (outer) so that incoming
+        HTTP and WebSocket connections populate ``scope["state"]["session"]``
+        before CSRF and security header checks run.
+
+        Args:
+            fastapi_app: The target FastAPI instance.
+            prefix: Optional URL prefix for ``include_router``.
+            enable_security: Attach ``SecurityMiddleware`` (default: True).
+            enable_sessions: Attach ``SessionMiddleware`` (default: True).
+            session_store: Optional backing :class:`~refast.session.SessionStore`.
+                Defaults to :class:`~refast.session.MemorySessionStore`.
+            security_kwargs: Extra keyword arguments forwarded to ``SecurityMiddleware``.
+            session_kwargs: Extra keyword arguments forwarded to ``SessionMiddleware``.
+
+        Returns:
+            The configured *fastapi_app* instance.
+        """
+        fastapi_app.include_router(self.router, prefix=prefix)
+
+        sec_opts: dict[str, Any] = dict(security_kwargs) if security_kwargs else {}
+        sess_opts: dict[str, Any] = dict(session_kwargs) if session_kwargs else {}
+
+        needs_secret = (enable_security and "secret_key" not in sec_opts) or (
+            enable_sessions and "secret_key" not in sess_opts
+        )
+        effective_secret = self.secret_key
+        if needs_secret and not effective_secret:
+            effective_secret = secrets.token_urlsafe(32)
+            warnings.warn(
+                "RefastApp has no secret_key configured; generated an ephemeral "
+                "per-process secret key for SecurityMiddleware/SessionMiddleware. "
+                "Sessions and CSRF tokens will not survive restarts or work across "
+                "multiple workers. Pass secret_key=... to RefastApp in production.",
+                UserWarning,
+                stacklevel=2,
+            )
+
+        # Starlette add_middleware is LIFO: add SecurityMiddleware first (inner),
+        # then SessionMiddleware second (outer) so SessionMiddleware runs BEFORE
+        # SecurityMiddleware and populates scope["state"]["session"] before CSRF.
+        if enable_security:
+            from refast.security.csrf import CSRFConfig
+            from refast.security.middleware import SecurityMiddleware
+
+            sec_opts.setdefault("secret_key", effective_secret)
+            if "allowed_origins" not in sec_opts and self.allowed_origins is not None:
+                sec_opts["allowed_origins"] = list(self.allowed_origins)
+            if "csrf_config" not in sec_opts and self.debug:
+                sec_opts["csrf_config"] = CSRFConfig(cookie_secure=False)
+            fastapi_app.add_middleware(SecurityMiddleware, **sec_opts)
+
+        resolved_session_store: SessionStore | None = None
+        if enable_sessions:
+            from refast.session.middleware import SessionMiddleware
+            from refast.session.stores.memory import MemorySessionStore
+
+            if session_store is not None:
+                sess_opts.setdefault("store", session_store)
+            if "store" not in sess_opts or sess_opts["store"] is None:
+                sess_opts["store"] = MemorySessionStore()
+            resolved_session_store = sess_opts["store"]
+            sess_opts.setdefault("secret_key", effective_secret)
+            fastapi_app.add_middleware(SessionMiddleware, **sess_opts)
+
+        self._warn_if_multiworker_memory_stores(resolved_session_store)
+        return fastapi_app
+
+    def create_fastapi_app(
+        self,
+        *,
+        prefix: str = "",
+        enable_security: bool = True,
+        enable_sessions: bool = True,
+        session_store: "SessionStore | None" = None,
+        security_kwargs: dict[str, Any] | None = None,
+        session_kwargs: dict[str, Any] | None = None,
+        **fastapi_kwargs: Any,
+    ) -> FastAPI:
+        """Create a new FastAPI app with this RefastApp and its middleware mounted.
+
+        Extra keyword arguments are forwarded to ``FastAPI(...)`` (with ``title``
+        defaulting to ``self.title`` and ``debug`` defaulting to ``self.debug``).
+        """
+        fastapi_kwargs.setdefault("title", self.title)
+        fastapi_kwargs.setdefault("debug", self.debug)
+        fastapi_app = FastAPI(**fastapi_kwargs)
+        return self.mount_to(
+            fastapi_app,
+            prefix=prefix,
+            enable_security=enable_security,
+            enable_sessions=enable_sessions,
+            session_store=session_store,
+            security_kwargs=security_kwargs,
+            session_kwargs=session_kwargs,
+        )
 
     @property
     def active_contexts(self) -> list["Context"]:
@@ -201,6 +366,12 @@ class RefastApp:
             ```
         """
 
+        # Normalize path (leading slash, strip trailing slash except root)
+        if not path.startswith("/"):
+            path = f"/{path}"
+        if path != "/" and path.endswith("/"):
+            path = path.rstrip("/")
+
         # Check whether this is a parameterised path
         _PARAM_RE = re.compile(r"\{(\w+)(?::(\w+))?\}")  # noqa: N806
         if _PARAM_RE.search(path):
@@ -209,7 +380,7 @@ class RefastApp:
             _TYPE_MAP: dict[str, type] = {"int": int, "float": float, "str": str, "uuid": str}  # noqa: N806
             _REGEX_MAP: dict[str, str] = {  # noqa: N806
                 "int": r"\d+",
-                "float": r"[\d.]+",
+                "float": r"\d+(?:\.\d+)?",
                 "str": r"[^/]+",
                 "uuid": (
                     r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
@@ -252,6 +423,9 @@ class RefastApp:
             exact matches.  Both values are ``None`` / ``{}`` when no route
             matches.
         """
+        if path != "/" and path.endswith("/"):
+            path = path.rstrip("/")
+
         func = self._pages.get(path)
         if func is not None:
             return func, {}
@@ -275,6 +449,8 @@ class RefastApp:
         self,
         event_type: str,
         on_error: Callable[..., Any] | None = None,
+        *,
+        allow_client: bool = False,
     ) -> Callable[[Callable], Callable]:
         """
         Decorator to register an event handler on the event manager.
@@ -283,16 +459,24 @@ class RefastApp:
             event_type: The event type to handle (e.g., "user:click")
             on_error: Optional error handler function called if validation
                 or execution fails.
+            allow_client: Whether untrusted WebSocket clients may trigger this
+                event via client ``event`` messages. Defaults to ``False``.
 
         Returns:
             Decorator function
         """
+        if allow_client:
+            self._client_allowed_events.add(event_type)
+        if "allow_client" in inspect.signature(self.events.on).parameters:
+            return self.events.on(event_type, on_error=on_error, allow_client=allow_client)
         return self.events.on(event_type, on_error=on_error)
 
     def on_event(
         self,
         event_type: str,
         on_error: Callable[..., Any] | None = None,
+        *,
+        allow_client: bool = False,
     ) -> Callable[[Callable], Callable]:
         """
         Decorator to register an event handler on the event manager.
@@ -301,11 +485,13 @@ class RefastApp:
             event_type: The event type to handle (e.g., "user:click")
             on_error: Optional error handler function called if validation
                 or execution fails.
+            allow_client: Whether untrusted WebSocket clients may trigger this
+                event via client ``event`` messages. Defaults to ``False``.
 
         Returns:
             Decorator function
         """
-        return self.events.on(event_type, on_error=on_error)
+        return self.on(event_type, on_error=on_error, allow_client=allow_client)
 
     @property
     def _event_handlers(self) -> dict[str, Callable]:
@@ -349,9 +535,9 @@ class RefastApp:
         if extension.name in self._extensions:
             raise ValueError(f"Extension '{extension.name}' is already registered")
 
-        # Validate extension configuration
+        # Validate extension configuration (always log warnings, even when debug=False)
         errors = extension.validate()
-        if errors and self.debug:
+        if errors:
             for error in errors:
                 logger.warning(f"Extension validation warning: {error}")
 

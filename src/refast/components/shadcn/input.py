@@ -2,7 +2,7 @@
 
 from typing import Any, Literal
 
-from refast.components.base import ChildrenType, Component
+from refast.components.base import ChildrenType, Component, serialize_action
 
 
 class InputWrapper(Component):
@@ -206,17 +206,17 @@ class Input(Component):
             props["default_value"] = self.default_value
 
         if self.on_change:
-            props["on_change"] = self.on_change.serialize()
+            props["on_change"] = serialize_action(self.on_change)
         if self.on_blur:
-            props["on_blur"] = self.on_blur.serialize()
+            props["on_blur"] = serialize_action(self.on_blur)
         if self.on_focus:
-            props["on_focus"] = self.on_focus.serialize()
+            props["on_focus"] = serialize_action(self.on_focus)
         if self.on_keydown:
-            props["on_keydown"] = self.on_keydown.serialize()
+            props["on_keydown"] = serialize_action(self.on_keydown)
         if self.on_keyup:
-            props["on_keyup"] = self.on_keyup.serialize()
+            props["on_keyup"] = serialize_action(self.on_keyup)
         if self.on_input:
-            props["on_input"] = self.on_input.serialize()
+            props["on_input"] = serialize_action(self.on_input)
 
         return {
             "type": self.component_type,
@@ -340,17 +340,17 @@ class Textarea(Component):
             props["default_value"] = self.default_value
 
         if self.on_change:
-            props["on_change"] = self.on_change.serialize()
+            props["on_change"] = serialize_action(self.on_change)
         if self.on_blur:
-            props["on_blur"] = self.on_blur.serialize()
+            props["on_blur"] = serialize_action(self.on_blur)
         if self.on_focus:
-            props["on_focus"] = self.on_focus.serialize()
+            props["on_focus"] = serialize_action(self.on_focus)
         if self.on_keydown:
-            props["on_keydown"] = self.on_keydown.serialize()
+            props["on_keydown"] = serialize_action(self.on_keydown)
         if self.on_keyup:
-            props["on_keyup"] = self.on_keyup.serialize()
+            props["on_keyup"] = serialize_action(self.on_keyup)
         if self.on_input:
-            props["on_input"] = self.on_input.serialize()
+            props["on_input"] = serialize_action(self.on_input)
 
         return {
             "type": self.component_type,
@@ -462,7 +462,7 @@ class Select(Component):
             props["default_value"] = self.default_value
 
         if self.on_change:
-            props["on_change"] = self.on_change.serialize()
+            props["on_change"] = serialize_action(self.on_change)
 
         return {
             "type": self.component_type,
@@ -556,7 +556,7 @@ class Checkbox(Component):
         }
 
         if self.on_change:
-            props["on_checked_change"] = self.on_change.serialize()
+            props["on_checked_change"] = serialize_action(self.on_change)
 
         return {
             "type": self.component_type,
@@ -664,7 +664,7 @@ class CheckboxGroup(Component):
             props["name"] = self.name
 
         if self.on_change:
-            props["on_change"] = self.on_change.serialize()
+            props["on_change"] = serialize_action(self.on_change)
 
         return {
             "type": self.component_type,
@@ -866,7 +866,7 @@ class RadioGroup(Component):
             props["name"] = self.name
 
         if self.on_change:
-            props["on_value_change"] = self.on_change.serialize()
+            props["on_value_change"] = serialize_action(self.on_change)
 
         return {
             "type": self.component_type,

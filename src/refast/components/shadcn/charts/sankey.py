@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from refast.components.base import Component
+from refast.components.base import Component, serialize_action
 from refast.context import Callback
 
 
@@ -75,11 +75,18 @@ class Sankey(Component):
         on_mouse_enter: Callback | None = None,
         on_mouse_leave: Callback | None = None,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.data = data
         self.width = width
         self.height = height
@@ -98,30 +105,29 @@ class Sankey(Component):
         self.on_mouse_leave = on_mouse_leave
 
     def render(self) -> dict[str, Any]:
+        props: dict[str, Any] = {
+            "data": self.data,
+            "width": self.width,
+            "height": self.height,
+            "data_key": self.data_key,
+            "name_key": self.name_key,
+            "nodePadding": self.node_padding,
+            "nodeWidth": self.node_width,
+            "linkCurvature": self.link_curvature,
+            "iterations": self.iterations,
+            "node": self.node,
+            "link": self.link,
+            "margin": self.margin,
+            "sort": self.sort,
+            "on_click": serialize_action(self.on_click),
+            "on_mouse_enter": serialize_action(self.on_mouse_enter),
+            "on_mouse_leave": serialize_action(self.on_mouse_leave),
+            **self._serialize_extra_props(),
+        }
+        if self.class_name:
+            props["class_name"] = self.class_name
         return {
             "type": self.component_type,
             "id": self.id,
-            "props": {
-                "data": self.data,
-                "width": self.width,
-                "height": self.height,
-                "data_key": self.data_key,
-                "name_key": self.name_key,
-                "nodePadding": self.node_padding,
-                "nodeWidth": self.node_width,
-                "linkCurvature": self.link_curvature,
-                "iterations": self.iterations,
-                "node": self.node,
-                "link": self.link,
-                "margin": self.margin,
-                "sort": self.sort,
-                "on_click": self.on_click.serialize() if self.on_click else None,
-                "on_mouse_enter": (
-                    self.on_mouse_enter.serialize() if self.on_mouse_enter else None
-                ),
-                "on_mouse_leave": (
-                    self.on_mouse_leave.serialize() if self.on_mouse_leave else None
-                ),
-                **self.extra_props,
-            },
+            "props": props,
         }

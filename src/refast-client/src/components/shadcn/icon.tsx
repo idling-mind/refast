@@ -636,7 +636,12 @@ export function Icon({
   className,
   'data-refast-id': dataRefastId,
 }: IconProps): React.ReactElement<any> {
-  const LucideIcon = iconMap[name.toLowerCase()];
+  const safeName = typeof name === 'string' ? name : '';
+  const key = safeName.toLowerCase();
+  const LucideIcon =
+    key.length > 0 && Object.prototype.hasOwnProperty.call(iconMap, key)
+      ? iconMap[key]
+      : undefined;
 
   if (LucideIcon) {
     return (
@@ -664,7 +669,7 @@ export function Icon({
       data-refast-id={dataRefastId}
       aria-hidden="true"
     >
-      {name}
+      {safeName}
     </span>
   );
 }
@@ -673,7 +678,10 @@ export function Icon({
  * Check if an icon name exists in the icon map.
  */
 export function hasIcon(name: string): boolean {
-  return name.toLowerCase() in iconMap;
+  if (typeof name !== 'string' || name.length === 0) {
+    return false;
+  }
+  return Object.prototype.hasOwnProperty.call(iconMap, name.toLowerCase());
 }
 
 /**

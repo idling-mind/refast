@@ -4,7 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from refast.components.base import ChildrenType, Component
+from refast.components.base import ChildrenType, Component, serialize_action
 from refast.context import Callback
 
 
@@ -65,19 +65,32 @@ class ChartStyle(Component):
         self,
         id: str,
         config: dict[str, ChartConfig],
+        class_name: str = "",
+        style: dict[str, Any] | None = None,
+        parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.config = config
 
     def render(self) -> dict[str, Any]:
+        props: dict[str, Any] = {
+            "id": self.id,
+            "config": {k: v.model_dump() for k, v in self.config.items()},
+            **self._serialize_extra_props(),
+        }
+        if self.class_name:
+            props["class_name"] = self.class_name
         return {
             "type": self.component_type,
             "id": self.id,
-            "props": {
-                "id": self.id,
-                "config": {k: v.model_dump() for k, v in self.config.items()},
-            },
+            "props": props,
         }
 
 
@@ -246,8 +259,8 @@ class ChartContainer(Component):
                 "aspect": self.aspect,
                 "debounce": self.debounce,
                 "initialDimension": self.initial_dimension,
-                "onResize": self.on_resize.serialize() if self.on_resize else None,
-                **self.extra_props,
+                "onResize": serialize_action(self.on_resize),
+                **self._serialize_extra_props(),
             },
             "children": self._render_children(),
         }
@@ -275,24 +288,51 @@ class ChartTooltip(Component):
         hide_label: bool = False,
         hide_indicator: bool = False,
         id: str | None = None,
+        class_name: str = "",
+        style: dict[str, Any] | None = None,
+        parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.content = content
         self.cursor = cursor
         self.hide_label = hide_label
         self.hide_indicator = hide_indicator
 
+    def _traversal_children(self) -> list[Component]:
+        """Include ``content`` in tree traversal when present."""
+        children = super()._traversal_children()
+        if isinstance(self.content, Component):
+            children.append(self.content)
+        return children
+
     def render(self) -> dict[str, Any]:
+        props: dict[str, Any] = {
+            "cursor": self.cursor,
+            "hide_label": self.hide_label,
+            "hide_indicator": self.hide_indicator,
+            **self._serialize_extra_props(),
+        }
+        if self.class_name:
+            props["class_name"] = self.class_name
+        children = []
+        if self.content is not None:
+            children.append(
+                self._render_component(self.content)
+                if isinstance(self.content, Component)
+                else self.content
+            )
         return {
             "type": self.component_type,
             "id": self.id,
-            "props": {
-                "cursor": self.cursor,
-                "hide_label": self.hide_label,
-                "hide_indicator": self.hide_indicator,
-            },
-            "children": [self.content.render()] if self.content else [],
+            "props": props,
+            "children": children,
         }
 
 
@@ -316,9 +356,18 @@ class ChartTooltipContent(Component):
         hide_label: bool = False,
         hide_indicator: bool = False,
         id: str | None = None,
+        class_name: str = "",
+        style: dict[str, Any] | None = None,
+        parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.indicator = indicator
         self.name_key = name_key
         self.label_key = label_key
@@ -326,16 +375,20 @@ class ChartTooltipContent(Component):
         self.hide_indicator = hide_indicator
 
     def render(self) -> dict[str, Any]:
+        props: dict[str, Any] = {
+            "indicator": self.indicator,
+            "name_key": self.name_key,
+            "label_key": self.label_key,
+            "hide_label": self.hide_label,
+            "hide_indicator": self.hide_indicator,
+            **self._serialize_extra_props(),
+        }
+        if self.class_name:
+            props["class_name"] = self.class_name
         return {
             "type": self.component_type,
             "id": self.id,
-            "props": {
-                "indicator": self.indicator,
-                "name_key": self.name_key,
-                "label_key": self.label_key,
-                "hide_label": self.hide_label,
-                "hide_indicator": self.hide_indicator,
-            },
+            "props": props,
         }
 
 
@@ -356,20 +409,44 @@ class ChartLegend(Component):
         content: "ChartLegendContent | None" = None,
         vertical_align: Literal["top", "middle", "bottom"] = "bottom",
         id: str | None = None,
+        class_name: str = "",
+        style: dict[str, Any] | None = None,
+        parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.content = content
         self.vertical_align = vertical_align
 
+    def _traversal_children(self) -> list[Component]:
+        """Include ``content`` in tree traversal when present."""
+        children = super()._traversal_children()
+        if isinstance(self.content, Component):
+            children.append(self.content)
+        return children
+
     def render(self) -> dict[str, Any]:
+        props: dict[str, Any] = {
+            "verticalAlign": self.vertical_align,
+            "content": (
+                self._render_component(self.content)
+                if isinstance(self.content, Component)
+                else (self.content.render() if self.content else None)
+            ),
+            **self._serialize_extra_props(),
+        }
+        if self.class_name:
+            props["class_name"] = self.class_name
         return {
             "type": self.component_type,
             "id": self.id,
-            "props": {
-                "verticalAlign": self.vertical_align,
-                "content": self.content.render() if self.content else None,
-            },
+            "props": props,
             "children": [],
         }
 
@@ -384,18 +461,31 @@ class ChartLegendContent(Component):
         name_key: str | None = None,
         hide_icon: bool = False,
         id: str | None = None,
+        class_name: str = "",
+        style: dict[str, Any] | None = None,
+        parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.name_key = name_key
         self.hide_icon = hide_icon
 
     def render(self) -> dict[str, Any]:
+        props: dict[str, Any] = {
+            "name_key": self.name_key,
+            "hideIcon": self.hide_icon,
+            **self._serialize_extra_props(),
+        }
+        if self.class_name:
+            props["class_name"] = self.class_name
         return {
             "type": self.component_type,
             "id": self.id,
-            "props": {
-                "name_key": self.name_key,
-                "hideIcon": self.hide_icon,
-            },
+            "props": props,
         }

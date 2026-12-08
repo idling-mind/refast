@@ -2,7 +2,7 @@
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, TypeAdapter
 from pydantic.alias_generators import to_camel
 
 
@@ -21,14 +21,14 @@ class CallbackMessage(BaseMessage):
     type: Literal["callback"]
     callback_id: str
     data: dict[str, Any] = Field(default_factory=dict)
-    event_data: Any = Field(default_factory=dict)
+    event_data: dict[str, Any] = Field(default_factory=dict)
 
 
 class StoreInitMessage(BaseMessage):
     """Payload for store initialization."""
 
     type: Literal["store_init"]
-    data: dict[str, Any] = Field(default_factory=dict)
+    data: dict[str, dict[str, Any]] = Field(default_factory=dict)
     path: str = "/"
 
 
@@ -51,11 +51,39 @@ class StoreSyncMessage(BaseMessage):
     """Payload for store synchronization."""
 
     type: Literal["store_sync"]
-    data: dict[str, Any] = Field(default_factory=dict)
+    data: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+
+class SubscribeMessage(BaseMessage):
+    """Payload for channel subscription."""
+
+    type: Literal["subscribe"]
+    channel: str = Field(validation_alias=AliasChoices("channel", "eventType", "event_type"))
+
+
+class UnsubscribeMessage(BaseMessage):
+    """Payload for channel unsubscription."""
+
+    type: Literal["unsubscribe"]
+    channel: str = Field(validation_alias=AliasChoices("channel", "eventType", "event_type"))
+
+
+class PingMessage(BaseMessage):
+    """Payload for client heartbeat ping."""
+
+    type: Literal["ping"]
+    ts: float | None = None
 
 
 ClientMessage = Annotated[
-    CallbackMessage | StoreInitMessage | NavigateMessage | EventMessage | StoreSyncMessage,
+    CallbackMessage
+    | StoreInitMessage
+    | NavigateMessage
+    | EventMessage
+    | StoreSyncMessage
+    | SubscribeMessage
+    | UnsubscribeMessage
+    | PingMessage,
     Field(discriminator="type"),
 ]
 

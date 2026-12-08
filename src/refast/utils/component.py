@@ -10,15 +10,26 @@ def walk(root: Component, visitor: Callable[[Component], None]) -> None:
 
     Traversal follows :meth:`~refast.components.base.Component._traversal_children`
     so that component-type-specific children (e.g. ``Slot.fallback``) are
-    included without any special-casing here.
+    included without any special-casing here. Uses an explicit stack and a
+    visited set to guard against cycles and deep trees without recursion.
 
     Args:
         root: The root of the component subtree to walk.
         visitor: Callable invoked once for every :class:`Component` encountered.
     """
-    visitor(root)
-    for child in root._traversal_children():
-        walk(child, visitor)
+    visited: set[int] = set()
+    stack: list[Component] = [root]
+
+    while stack:
+        node = stack.pop()
+        node_id = id(node)
+        if node_id in visited:
+            continue
+        visited.add(node_id)
+        visitor(node)
+        for child in reversed(node._traversal_children()):
+            if id(child) not in visited:
+                stack.append(child)
 
 
 def find(root: Component, target_id: str) -> Component | None:
@@ -26,7 +37,8 @@ def find(root: Component, target_id: str) -> Component | None:
 
     Uses :meth:`~refast.components.base.Component._traversal_children` for
     traversal, so component-specific children (e.g. ``Slot.fallback``) are
-    searched automatically.
+    searched automatically. Uses an explicit stack and a visited set to guard
+    against cycles and deep trees without recursion.
 
     Args:
         root: The root of the component subtree to search.
@@ -35,12 +47,20 @@ def find(root: Component, target_id: str) -> Component | None:
     Returns:
         The matching component, or ``None`` if not found.
     """
-    if root.id == target_id:
-        return root
-    for child in root._traversal_children():
-        found = find(child, target_id)
-        if found:
-            return found
+    visited: set[int] = set()
+    stack: list[Component] = [root]
+
+    while stack:
+        node = stack.pop()
+        node_id = id(node)
+        if node_id in visited:
+            continue
+        visited.add(node_id)
+        if node.id == target_id:
+            return node
+        for child in reversed(node._traversal_children()):
+            if id(child) not in visited:
+                stack.append(child)
     return None
 
 
@@ -52,8 +72,8 @@ def find_component_in_tree(root: Component, target_id: str) -> Component | None:
 def find_components(root: Component, target_ids: set[str]) -> dict[str, Component]:
     """Find all components in the tree whose ID is in *target_ids*.
 
-    Uses a single traversal to locate all components, stopping early if all
-    targets have been found.
+    Uses a single iterative traversal to locate all components, stopping early
+    if all targets have been found, and guarding against cycles and deep trees.
 
     Args:
         root: The root of the component subtree to search.
@@ -67,18 +87,22 @@ def find_components(root: Component, target_ids: set[str]) -> dict[str, Componen
     if not remaining:
         return found
 
-    def traverse(node: Component) -> None:
-        if not remaining:
-            return
+    visited: set[int] = set()
+    stack: list[Component] = [root]
+
+    while stack and remaining:
+        node = stack.pop()
+        node_id = id(node)
+        if node_id in visited:
+            continue
+        visited.add(node_id)
         if node.id in remaining:
             found[node.id] = node
             remaining.remove(node.id)
             if not remaining:
-                return
-        for child in node._traversal_children():
-            traverse(child)
-            if not remaining:
-                return
+                break
+        for child in reversed(node._traversal_children()):
+            if id(child) not in visited:
+                stack.append(child)
 
-    traverse(root)
     return found

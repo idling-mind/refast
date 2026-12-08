@@ -2,7 +2,7 @@
 
 from typing import Any, Literal
 
-from refast.components.base import Component
+from refast.components.base import Component, serialize_action
 
 
 class FileUploader(Component):
@@ -157,15 +157,15 @@ class FileUploader(Component):
             props["max_files"] = self.max_files
 
         if self.on_select is not None:
-            props["on_select"] = self.on_select.serialize()
+            props["on_select"] = serialize_action(self.on_select)
         if self.on_upload_start is not None:
-            props["on_upload_start"] = self.on_upload_start.serialize()
+            props["on_upload_start"] = serialize_action(self.on_upload_start)
         if self.on_upload_complete is not None:
-            props["on_upload_complete"] = self.on_upload_complete.serialize()
+            props["on_upload_complete"] = serialize_action(self.on_upload_complete)
         if self.on_upload_error is not None:
-            props["on_upload_error"] = self.on_upload_error.serialize()
+            props["on_upload_error"] = serialize_action(self.on_upload_error)
         if self.on_remove is not None:
-            props["on_remove"] = self.on_remove.serialize()
+            props["on_remove"] = serialize_action(self.on_remove)
 
         return {
             "type": self.component_type,

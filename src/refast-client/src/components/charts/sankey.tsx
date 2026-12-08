@@ -77,15 +77,22 @@ function SankeyTooltipContent({ active, payload }: any) {
 
   // value is set directly on the payload item by Recharts' sankeyPayloadSearcher
   const value = item.value;
-  const formattedValue = typeof value === 'number' ? value.toLocaleString() : value;
+  const formattedValue =
+    typeof value === 'number'
+      ? value.toLocaleString()
+      : value != null && typeof value === 'object'
+        ? JSON.stringify(value)
+        : value;
 
   if (data.source && data.target) {
     // Link hover — color matches source node
-    const color = nameToColor(data.source?.name ?? '');
+    const sourceName = String(data.source?.name ?? '');
+    const targetName = String(data.target?.name ?? '');
+    const color = nameToColor(sourceName);
     return (
       <div className="rounded-lg border border-border bg-background px-3 py-2 text-xs shadow-xl">
         <div className="font-medium text-foreground mb-1">
-          {data.source.name} → {data.target.name}
+          {sourceName} → {targetName}
         </div>
         <div className="flex items-center gap-1.5 text-muted-foreground">
           <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />
@@ -96,12 +103,13 @@ function SankeyTooltipContent({ active, payload }: any) {
   }
 
   // Node hover — color matches the node rectangle
-  const color = nameToColor(data.name ?? '');
+  const nodeName = String(data.name ?? '');
+  const color = nameToColor(nodeName);
   return (
     <div className="rounded-lg border border-border bg-background px-3 py-2 text-xs shadow-xl">
       <div className="flex items-center gap-1.5 mb-1">
         <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />
-        <span className="font-medium text-foreground">{data.name}</span>
+        <span className="font-medium text-foreground">{nodeName}</span>
       </div>
       {value != null && (
         <div className="text-muted-foreground">

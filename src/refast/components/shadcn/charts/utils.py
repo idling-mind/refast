@@ -2,7 +2,7 @@
 
 from typing import Any, Literal
 
-from refast.components.base import Component
+from refast.components.base import Component, serialize_action
 from refast.context import Callback
 
 
@@ -74,11 +74,18 @@ class XAxis(Component):
         unit: str | None = None,
         name: str | None = None,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.data_key = data_key
         self.orientation = orientation
         self.type = type
@@ -141,7 +148,8 @@ class XAxis(Component):
                 "min_tick_gap": self.min_tick_gap,
                 "unit": self.unit,
                 "name": self.name,
-                **self.extra_props,
+                **({"class_name": self.class_name} if self.class_name else {}),
+                **self._serialize_extra_props(),
             },
         }
 
@@ -214,11 +222,18 @@ class YAxis(Component):
         unit: str | None = None,
         name: str | None = None,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.data_key = data_key
         self.orientation = orientation
         self.type = type
@@ -281,7 +296,8 @@ class YAxis(Component):
                 "min_tick_gap": self.min_tick_gap,
                 "unit": self.unit,
                 "name": self.name,
-                **self.extra_props,
+                **({"class_name": self.class_name} if self.class_name else {}),
+                **self._serialize_extra_props(),
             },
         }
 
@@ -332,11 +348,18 @@ class CartesianGrid(Component):
         x_axis_id: str | int | None = None,
         y_axis_id: str | int | None = None,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.stroke_dasharray = stroke_dasharray
         self.vertical = vertical
         self.horizontal = horizontal
@@ -377,7 +400,8 @@ class CartesianGrid(Component):
                 "syncWithTicks": self.sync_with_ticks,
                 "x_axis_id": self.x_axis_id,
                 "y_axis_id": self.y_axis_id,
-                **self.extra_props,
+                **({"class_name": self.class_name} if self.class_name else {}),
+                **self._serialize_extra_props(),
             },
         }
 
@@ -416,11 +440,18 @@ class ReferenceLine(Component):
         segment: list[dict[str, Any]] | None = None,
         position: Literal["start", "middle", "end"] | None = None,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.y = y
         self.x = x
         self.stroke = stroke
@@ -449,7 +480,8 @@ class ReferenceLine(Component):
                 "ifOverflow": self.if_overflow,
                 "segment": self.segment,
                 "position": self.position,
-                **self.extra_props,
+                **({"class_name": self.class_name} if self.class_name else {}),
+                **self._serialize_extra_props(),
             },
         }
 
@@ -492,11 +524,18 @@ class ReferenceArea(Component):
         stroke_dasharray: str | None = None,
         label: str | dict[str, Any] | None = None,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.x1 = x1
         self.x2 = x2
         self.y1 = y1
@@ -529,7 +568,8 @@ class ReferenceArea(Component):
                 "stroke_width": self.stroke_width,
                 "stroke_dasharray": self.stroke_dasharray,
                 "label": self.label,
-                **self.extra_props,
+                **({"class_name": self.class_name} if self.class_name else {}),
+                **self._serialize_extra_props(),
             },
         }
 
@@ -566,11 +606,18 @@ class ReferenceDot(Component):
         stroke_width: int = 1,
         label: str | dict[str, Any] | None = None,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.x = x
         self.y = y
         self.r = r
@@ -597,7 +644,8 @@ class ReferenceDot(Component):
                 "stroke": self.stroke,
                 "stroke_width": self.stroke_width,
                 "label": self.label,
-                **self.extra_props,
+                **({"class_name": self.class_name} if self.class_name else {}),
+                **self._serialize_extra_props(),
             },
         }
 
@@ -642,11 +690,18 @@ class Brush(Component):
         always_show_text: bool = False,
         on_change: Callback | None = None,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.data_key = data_key
         self.height = height
         self.stroke = stroke
@@ -680,8 +735,9 @@ class Brush(Component):
                 "fill": self.fill,
                 "padding": self.padding,
                 "alwaysShowText": self.always_show_text,
-                "on_change": self.on_change.serialize() if self.on_change else None,
-                **self.extra_props,
+                "on_change": serialize_action(self.on_change),
+                **({"class_name": self.class_name} if self.class_name else {}),
+                **self._serialize_extra_props(),
             },
         }
 
@@ -702,11 +758,18 @@ class Cell(Component):
         fill: str | None = None,
         stroke: str | None = None,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.fill = fill
         self.stroke = stroke
 
@@ -717,7 +780,8 @@ class Cell(Component):
             "props": {
                 "fill": self.fill,
                 "stroke": self.stroke,
-                **self.extra_props,
+                **({"class_name": self.class_name} if self.class_name else {}),
+                **self._serialize_extra_props(),
             },
         }
 
@@ -746,11 +810,18 @@ class LabelList(Component):
         fill: str = "#333",
         font_size: int | str = 12,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.data_key = data_key
         self.position = position
         self.offset = offset
@@ -769,7 +840,8 @@ class LabelList(Component):
                 "angle": self.angle,
                 "fill": self.fill,
                 "fontSize": self.font_size,
-                **self.extra_props,
+                **({"class_name": self.class_name} if self.class_name else {}),
+                **self._serialize_extra_props(),
             },
         }
 
@@ -798,11 +870,18 @@ class Label(Component):
         fill: str = "#333",
         font_size: int | str = 12,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.value = value
         self.position = position
         self.offset = offset
@@ -821,7 +900,8 @@ class Label(Component):
                 "angle": self.angle,
                 "fill": self.fill,
                 "fontSize": self.font_size,
-                **self.extra_props,
+                **({"class_name": self.class_name} if self.class_name else {}),
+                **self._serialize_extra_props(),
             },
         }
 
@@ -856,11 +936,18 @@ class ErrorBar(Component):
         animation_duration: int = 1500,
         animation_easing: str = "ease",
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.data_key = data_key
         self.width = width
         self.direction = direction
@@ -885,6 +972,7 @@ class ErrorBar(Component):
                 "animationBegin": self.animation_begin,
                 "animation_duration": self.animation_duration,
                 "animationEasing": self.animation_easing,
-                **self.extra_props,
+                **({"class_name": self.class_name} if self.class_name else {}),
+                **self._serialize_extra_props(),
             },
         }

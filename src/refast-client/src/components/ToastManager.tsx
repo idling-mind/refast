@@ -1,37 +1,101 @@
 import React, { useEffect, useState } from 'react';
 import { Toaster, toast, type ExternalToast } from 'sonner';
-import { ComponentTree } from '../types';
+import { AnyActionRef, ComponentTree, ToastActionConfig, UpdateMessage } from '../types';
 import { useEventManager } from '../events/EventManager';
 import { createSingleActionExecutor } from '../utils/actionExecutor';
 import { ComponentRenderer } from './ComponentRenderer';
-import { applyUpdate } from '../state/StateManager';
+import {
+  applyUpdate,
+  applyUpdates,
+  buildUpdatePayload,
+  PendingUpdate,
+} from '../state/StateManager';
 import { refastBus } from '../utils/eventBus';
+
+/**
+ * Safely resolve a toast action or cancel button handler from either:
+ * - `{ label, callback: AnyActionRef }` (new action ref schema)
+ * - `{ label, callback_id: string }` (legacy callback_id schema)
+ *
+ * Never crashes `assertNever` on missing or malformed action payloads.
+ */
+function createToastActionHandler(
+  actionConfig: ToastActionConfig,
+  eventManager: ReturnType<typeof useEventManager>
+): (() => void) | null {
+  if (actionConfig.callback && typeof actionConfig.callback === 'object') {
+    try {
+      const executor = createSingleActionExecutor(
+        actionConfig.callback as AnyActionRef,
+        eventManager
+      );
+      return () => {
+        void executor({}, []);
+      };
+    } catch (error) {
+      console.error('[Refast] Invalid toast action callback:', error);
+      return null;
+    }
+  }
+
+  if (typeof actionConfig.callback_id === 'string' && actionConfig.callback_id.length > 0) {
+    const callbackId = actionConfig.callback_id;
+    return () => {
+      eventManager.invokeCallback(callbackId, {}, {});
+    };
+  }
+
+  return null;
+}
 
 function DynamicToastContent({ initialTree }: { initialTree: ComponentTree }) {
   const [tree, setTree] = useState<ComponentTree>(initialTree);
   const eventManager = useEventManager();
 
   useEffect(() => {
-    return eventManager.onUpdate((message: any) => {
-      if (message.type === 'update') {
-        if (message.targetId && message.operation) {
-          let updateObj: ComponentTree | null = message.component || null;
+    setTree(initialTree);
+  }, [initialTree]);
 
-          if (message.operation === 'update_children' && message.children) {
-            updateObj = { type: '', id: '', props: {}, children: message.children } as unknown as ComponentTree;
-          } else if (message.operation === 'update_props' && (message.props || message.children)) {
-            updateObj = { type: '', id: '', props: message.props || {}, children: message.children || [] } as unknown as ComponentTree;
-            // Flag whether children were explicitly provided in the message
-            (updateObj as any).__hasChildren = 'children' in message;
-          } else if (message.operation === 'append_prop' && message.propName !== undefined) {
-            updateObj = { type: '', id: '', props: { __propName: message.propName, __value: message.value } } as unknown as ComponentTree;
+  useEffect(() => {
+    return eventManager.onUpdate((message: UpdateMessage) => {
+      if (message.type !== 'update') return;
+
+      if (message.componentUpdates && Array.isArray(message.componentUpdates)) {
+        const updatesMap = new Map<string, PendingUpdate[]>();
+        for (const update of message.componentUpdates) {
+          if (update.targetId && update.operation) {
+            const updateObj = buildUpdatePayload(update);
+            const item: PendingUpdate = { update: updateObj, operation: update.operation };
+            const existing = updatesMap.get(update.targetId);
+            if (existing) {
+              existing.push(item);
+            } else {
+              updatesMap.set(update.targetId, [item]);
+            }
           }
-
+        }
+        if (updatesMap.size > 0) {
           setTree((currentTree) => {
             if (!currentTree) return currentTree;
-            return applyUpdate(currentTree, message.targetId, updateObj, message.operation);
+            return applyUpdates(currentTree, updatesMap);
           });
         }
+      } else if (message.targetId && message.operation) {
+        const targetId = message.targetId;
+        const operation = message.operation;
+        const updateObj = buildUpdatePayload({
+          operation,
+          component: message.component,
+          props: message.props,
+          children: message.children,
+          propName: message.propName,
+          value: message.value,
+        });
+
+        setTree((currentTree) => {
+          if (!currentTree) return currentTree;
+          return applyUpdate(currentTree, targetId, updateObj, operation);
+        });
       }
     });
   }, [eventManager]);
@@ -146,21 +210,23 @@ export function ToastManager({
         id,
       };
 
-      // Add action button if specified
+      // Add action button if specified (supports both `callback` and legacy `callback_id`)
       if (action) {
-        const executor = createSingleActionExecutor(action.callback, eventManager);
+        const actionConfig = action as ToastActionConfig;
+        const onClick = createToastActionHandler(actionConfig, eventManager);
         options.action = {
-          label: action.label,
-          onClick: () => { executor({}, []); },
+          label: actionConfig.label,
+          onClick: onClick ?? (() => {}),
         };
       }
 
-      // Add cancel button if specified
+      // Add cancel button if specified (supports both `callback` and legacy `callback_id`)
       if (cancel) {
-        const executor = createSingleActionExecutor(cancel.callback, eventManager);
+        const cancelConfig = cancel as ToastActionConfig;
+        const onClick = createToastActionHandler(cancelConfig, eventManager);
         options.cancel = {
-          label: cancel.label,
-          onClick: () => { executor({}, []); },
+          label: cancelConfig.label,
+          onClick: onClick ?? (() => {}),
         };
       }
 

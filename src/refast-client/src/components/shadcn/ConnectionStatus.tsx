@@ -5,18 +5,67 @@ import { ComponentRenderer } from '../ComponentRenderer';
 import { ComponentTree } from '../../types';
 import { refastBus } from '../../utils/eventBus';
 
+type CallbackLike =
+  | ((event?: { type: string }) => void)
+  | { callbackId: string; boundArgs?: Record<string, unknown> };
+
+type JsCallbackLike =
+  | ((event?: { type: string }) => void)
+  | { jsFunction: string; boundArgs?: Record<string, unknown> };
+
 interface ConnectionStatusProps {
   id?: string;
   className?: string;
-  childrenConnected?: ComponentTree[];
-  childrenDisconnected?: ComponentTree[];
+  childrenConnected?: (ComponentTree | string)[];
+  childrenDisconnected?: (ComponentTree | string)[];
   position?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'inline';
-  onDisconnect?: { callbackId: string; boundArgs?: Record<string, unknown> };
-  onReconnect?: { callbackId: string; boundArgs?: Record<string, unknown> };
-  jsOnDisconnect?: { jsFunction: string; boundArgs?: Record<string, unknown> };
-  jsOnReconnect?: { jsFunction: string; boundArgs?: Record<string, unknown> };
+  onDisconnect?: CallbackLike;
+  onReconnect?: CallbackLike;
+  onConnect?: CallbackLike;
+  jsOnDisconnect?: JsCallbackLike;
+  jsOnReconnect?: JsCallbackLike;
   debounceMs?: number;
   'data-refast-id'?: string;
+}
+
+/**
+ * Safely invoke a callback prop that may be either an already-resolved function
+ * (from ComponentRenderer/transformProps) or a raw CallbackRef object.
+ * Never executes arbitrary strings via `new Function`.
+ */
+function invokeSafeConnectionCallback(
+  callback: CallbackLike | JsCallbackLike | undefined,
+  eventType: 'disconnect' | 'reconnect',
+  label: string
+): void {
+  if (!callback) return;
+
+  if (typeof callback === 'function') {
+    try {
+      callback({ type: eventType });
+    } catch (error) {
+      console.error(`[ConnectionStatus] Error executing ${label}:`, error);
+    }
+    return;
+  }
+
+  if (typeof callback === 'object') {
+    if ('callbackId' in callback && typeof callback.callbackId === 'string' && callback.callbackId) {
+      const boundArgs =
+        callback.boundArgs && typeof callback.boundArgs === 'object' ? callback.boundArgs : {};
+      refastBus.emit('refast:callback', {
+        callbackId: callback.callbackId,
+        data: { ...boundArgs, event_type: eventType },
+      });
+      return;
+    }
+
+    if ('jsFunction' in callback) {
+      console.warn(
+        `[ConnectionStatus] Refusing to evaluate raw jsFunction string in ${label}; pass a resolved handler function instead.`
+      );
+    }
+  }
 }
 
 // Global state to track connection transitions across unmounts/remounts
@@ -37,6 +86,7 @@ export function ConnectionStatus({
   position = 'bottom-right',
   onDisconnect,
   onReconnect,
+  onConnect,
   jsOnDisconnect,
   jsOnReconnect,
   debounceMs = 500,
@@ -50,51 +100,22 @@ export function ConnectionStatus({
   const showConnectedTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastStateRef = useRef<boolean | null>(null);
 
+  const safeDebounceMs = Number.isFinite(debounceMs) && debounceMs >= 0 ? debounceMs : 500;
+
   // Observe the .refast-app element for connection state changes
   useEffect(() => {
     const refastApp = document.querySelector('.refast-app');
     if (!refastApp) return;
 
     const fireDisconnectCallbacks = () => {
-      // Fire JS callback
-      if (jsOnDisconnect?.jsFunction) {
-        try {
-          // eslint-disable-next-line no-new-func
-          const fn = new Function('args', 'event', jsOnDisconnect.jsFunction);
-          fn(jsOnDisconnect.boundArgs || {}, { type: 'disconnect' });
-        } catch (error) {
-          console.error('[ConnectionStatus] Error executing jsOnDisconnect:', error);
-        }
-      }
-
-      // Fire Python callback via typed event bus
-      if (onDisconnect?.callbackId) {
-        refastBus.emit('refast:callback', {
-          callbackId: onDisconnect.callbackId,
-          data: { ...(onDisconnect.boundArgs || {}), event_type: 'disconnect' },
-        });
-      }
+      invokeSafeConnectionCallback(jsOnDisconnect, 'disconnect', 'jsOnDisconnect');
+      invokeSafeConnectionCallback(onDisconnect, 'disconnect', 'onDisconnect');
     };
 
     const fireReconnectCallbacks = () => {
-      // Fire JS callback
-      if (jsOnReconnect?.jsFunction) {
-        try {
-          // eslint-disable-next-line no-new-func
-          const fn = new Function('args', 'event', jsOnReconnect.jsFunction);
-          fn(jsOnReconnect.boundArgs || {}, { type: 'reconnect' });
-        } catch (error) {
-          console.error('[ConnectionStatus] Error executing jsOnReconnect:', error);
-        }
-      }
-
-      // Fire Python callback via typed event bus
-      if (onReconnect?.callbackId) {
-        refastBus.emit('refast:callback', {
-          callbackId: onReconnect.callbackId,
-          data: { ...(onReconnect.boundArgs || {}), event_type: 'reconnect' },
-        });
-      }
+      invokeSafeConnectionCallback(jsOnReconnect, 'reconnect', 'jsOnReconnect');
+      invokeSafeConnectionCallback(onReconnect, 'reconnect', 'onReconnect');
+      invokeSafeConnectionCallback(onConnect, 'reconnect', 'onConnect');
     };
 
     const updateState = () => {
@@ -142,7 +163,7 @@ export function ConnectionStatus({
           } else {
             fireDisconnectCallbacks();
           }
-        }, debounceMs);
+        }, safeDebounceMs);
       }
 
       lastStateRef.current = connected;
@@ -177,7 +198,7 @@ export function ConnectionStatus({
         clearTimeout(showConnectedTimeoutRef.current);
       }
     };
-  }, [debounceMs, jsOnDisconnect, jsOnReconnect, onDisconnect, onReconnect]);
+  }, [safeDebounceMs, jsOnDisconnect, jsOnReconnect, onDisconnect, onReconnect, onConnect]);
 
   // Determine which children to show
   const activeChildren = isConnected ? childrenConnected : childrenDisconnected;
@@ -253,7 +274,10 @@ export function ConnectionStatus({
       data-reconnect-attempts={reconnectAttempts}
     >
       {activeChildren.map((child, index) => (
-        <ComponentRenderer key={child.id || index} tree={child} />
+        <ComponentRenderer
+          key={typeof child === 'string' ? index : child.id || index}
+          tree={child}
+        />
       ))}
     </div>
   );

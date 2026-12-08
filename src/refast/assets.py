@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import html
 import json
+import re
+import stat
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -42,16 +45,132 @@ ALL_FEATURE_CHUNKS = frozenset(
 )
 
 
-def _load_manifest() -> dict[str, Any]:
+_MAX_ASSET_CACHE_ENTRIES = 32
+_manifest_cache: dict[Path, tuple[int, dict[str, Any]]] = {}
+_client_css_cache: dict[Path, tuple[int, bool]] = {}
+
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
+_CSP_NONCE_RE = re.compile(r"^[A-Za-z0-9+/_=-]+$")
+_CLOSE_STYLE_RE = re.compile(r"</(style)", re.IGNORECASE)
+_CLOSE_SCRIPT_RE = re.compile(r"</(script)", re.IGNORECASE)
+
+
+def _safe_json_for_script(obj: Any) -> str:
+    """Serialize *obj* to JSON safe for embedding inside HTML ``<script>`` tags.
+
+    Escapes ``<``, ``>``, ``&``, and Unicode line/paragraph separators
+    (U+2028, U+2029) so embedded JSON cannot break out of ``<script>``
+    elements or trigger JavaScript syntax errors.
+    """
+    raw = json.dumps(obj)
+    return (
+        raw.replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+
+
+def _escape_inline_style(css: str) -> str:
+    """Neutralize closing ``</style`` sequences inside inline ``<style>`` blocks."""
+    return _CLOSE_STYLE_RE.sub(r"<\\/\1", css)
+
+
+def _escape_inline_script(js: str) -> str:
+    """Neutralize closing ``</script`` sequences inside inline ``<script>`` blocks."""
+    return _CLOSE_SCRIPT_RE.sub(r"<\\/\1", js)
+
+
+def _validate_asset_url(url: str, label: str = "URL") -> str:
+    """Validate that an asset URL uses ``https://``, ``http://``, or ``/``.
+
+    Rejects control characters, protocol-relative ``//`` URLs, and dangerous
+    schemes such as ``javascript:``, ``vbscript:``, and ``data:``.
+    """
+    if _CONTROL_CHAR_RE.search(url):
+        raise ValueError(f"Invalid {label}: contains control characters")
+    stripped = url.strip()
+    lower = stripped.lower()
+    if lower.startswith(("https://", "http://")):
+        return stripped
+    if stripped.startswith("/") and not stripped.startswith("//"):
+        return stripped
+    raise ValueError(f"Unsafe or unsupported {label} scheme: {url!r}")
+
+
+def _classify_custom_asset(entry: str) -> tuple[bool, str]:
+    """Classify a ``custom_css`` / ``custom_js`` entry as a URL or inline snippet.
+
+    Returns:
+        Tuple ``(is_url, value)``. Raises ``ValueError`` if the entry
+        uses an unsafe or malformed URL scheme.
+    """
+    stripped = entry.lstrip()
+    collapsed = re.sub(r"[\x00-\x20\x7f]+", "", stripped).lower()
+    if collapsed.startswith(("javascript:", "vbscript:", "data:", "file:", "blob:")):
+        raise ValueError(f"Unsafe URL scheme in custom asset: {entry!r}")
+    if collapsed.startswith(("http://", "https://")) or (
+        stripped.startswith("/") and not stripped.startswith("//")
+    ):
+        return True, _validate_asset_url(entry, "custom asset URL")
+    if collapsed.startswith(("http:", "https:")):
+        raise ValueError(f"Malformed URL scheme in custom asset: {entry!r}")
+    return False, entry
+
+
+def _load_manifest(use_cache: bool = True) -> dict[str, Any]:
     """Load the Vite build manifest from static/manifest.json.
 
-    Returns an empty dict if the file doesn't exist (pre-built assets
-    may not include a manifest in development).
+    Uses mtime-keyed caching when *use_cache* is ``True`` so repeated page
+    renders avoid synchronous disk reads. Returns an empty dict if the file
+    doesn't exist (pre-built assets may not include a manifest in development).
     """
     manifest_path = STATIC_DIR / "manifest.json"
-    if manifest_path.is_file():
-        return json.loads(manifest_path.read_text(encoding="utf-8"))
-    return {}
+    try:
+        st = manifest_path.stat()
+    except OSError:
+        _manifest_cache.pop(manifest_path, None)
+        return {}
+
+    if not stat.S_ISREG(st.st_mode):
+        return {}
+
+    mtime_ns = st.st_mtime_ns
+    if use_cache:
+        cached = _manifest_cache.get(manifest_path)
+        if cached is not None and cached[0] == mtime_ns:
+            return cached[1]
+
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if use_cache:
+        if len(_manifest_cache) >= _MAX_ASSET_CACHE_ENTRIES:
+            _manifest_cache.clear()
+        _manifest_cache[manifest_path] = (mtime_ns, data)
+    return data
+
+
+def _has_client_css(use_cache: bool = True) -> bool:
+    """Check whether static/refast-client.css exists, with optional mtime caching."""
+    client_css_path = STATIC_DIR / "refast-client.css"
+    if not use_cache:
+        return client_css_path.exists()
+
+    try:
+        dir_mtime_ns = STATIC_DIR.stat().st_mtime_ns
+    except OSError:
+        _client_css_cache.pop(client_css_path, None)
+        return False
+
+    cached = _client_css_cache.get(client_css_path)
+    if cached is not None and cached[0] == dir_mtime_ns:
+        return cached[1]
+
+    exists = client_css_path.exists()
+    if len(_client_css_cache) >= _MAX_ASSET_CACHE_ENTRIES:
+        _client_css_cache.clear()
+    _client_css_cache[client_css_path] = (dir_mtime_ns, exists)
+    return exists
 
 
 def _chunk_feature(file_name: str, entry: dict[str, Any]) -> str | None:
@@ -155,7 +274,7 @@ def _get_chunk_files(
     return result
 
 
-def render_html_shell(app: RefastApp) -> str:
+def render_html_shell(app: RefastApp, csp_nonce: str | None = None) -> str:
     """Render the full HTML shell for a Refast page.
 
     Resolves the asset chunks from the build manifest, injects feature
@@ -164,22 +283,40 @@ def render_html_shell(app: RefastApp) -> str:
 
     Args:
         app: The :class:`~refast.app.RefastApp` instance.
+        csp_nonce: Optional cryptographic CSP nonce to attach to all inline
+            ``<script>`` and ``<style>`` tags and emit via
+            ``<meta name="csp-nonce" content="...">``.
 
     Returns:
         A complete ``<!DOCTYPE html>`` string ready to send as an HTTP response.
     """
-    # Check if React client CSS exists
-    client_css_path = STATIC_DIR / "refast-client.css"
-    has_client_css = client_css_path.exists()
+    nonce_attr = ""
+    csp_meta_tag = ""
+    if csp_nonce is not None:
+        if not _CSP_NONCE_RE.fullmatch(csp_nonce):
+            raise ValueError(
+                "Invalid csp_nonce: must contain only base64/base64url alphanumeric characters"
+            )
+        escaped_nonce = html.escape(csp_nonce, quote=True)
+        nonce_attr = f' nonce="{escaped_nonce}"'
+        csp_meta_tag = f'<meta name="csp-nonce" content="{escaped_nonce}">'
+
+    use_cache = not app.debug
+    has_client_css = _has_client_css(use_cache=use_cache)
 
     # Resolve chunk files from the build manifest
-    manifest = _load_manifest()
+    manifest = _load_manifest(use_cache=use_cache)
     lazy_features = (
-        set(app.lazy_features) if app.lazy_features is not None else set(ALL_FEATURE_CHUNKS)
+        (set(app.lazy_features) & ALL_FEATURE_CHUNKS)
+        if app.lazy_features is not None
+        else set(ALL_FEATURE_CHUNKS)
     )
-    startup_features = sorted(
-        set(app.preloaded_features or []) | (set(ALL_FEATURE_CHUNKS) - lazy_features)
+    preloaded_features = (
+        set(app.preloaded_features) & ALL_FEATURE_CHUNKS
+        if app.preloaded_features is not None
+        else set()
     )
+    startup_features = sorted(preloaded_features | (set(ALL_FEATURE_CHUNKS) - lazy_features))
     chunk_files = _get_chunk_files(manifest, startup_features, app.client_mode)
 
     # Build script tags — entry is type="module", chunks are modulepreload
@@ -192,21 +329,25 @@ def render_html_shell(app: RefastApp) -> str:
     preload_tags: list[str] = []
     entry_js = "refast-client.js" if app.client_mode == "full" else "refast-client-core.js"
     for f in chunk_files:
-        path = f"/static/{f}"
+        safe_path = html.escape(f"/static/{f}", quote=True)
         if f == entry_js:
-            script_tags.append(f'<script type="module" src="{path}"></script>')
+            script_tags.append(f'<script type="module" src="{safe_path}"></script>')
         else:
-            preload_tags.append(f'<link rel="modulepreload" href="{path}">')
+            preload_tags.append(f'<link rel="modulepreload" href="{safe_path}">')
 
     # Collect extension assets and metadata
-    extension_styles = []
+    extension_styles: list[str] = []
     extension_script_map: dict[str, list[str]] = {}
     extension_component_map: dict[str, str] = {}
     for ext in app._extensions.values():
-        extension_styles.extend(
-            f'<link rel="stylesheet" href="{url}">' for url in ext.get_style_urls()
-        )
-        extension_script_map[ext.name] = ext.get_script_urls()
+        for url in ext.get_style_urls():
+            validated_url = _validate_asset_url(url, "extension style URL")
+            extension_styles.append(
+                f'<link rel="stylesheet" href="{html.escape(validated_url, quote=True)}">'
+            )
+        extension_script_map[ext.name] = [
+            _validate_asset_url(url, "extension script URL") for url in ext.get_script_urls()
+        ]
         for component in ext.components:
             component_type = getattr(component, "component_type", component.__name__)
             extension_component_map[component_type] = ext.name
@@ -223,18 +364,18 @@ def render_html_shell(app: RefastApp) -> str:
     scripts_html = "\n    ".join(script_tags)
     preloads_html = "\n    ".join(preload_tags)
     preload_config_html = (
-        "<script>window.__REFAST_PRELOADED_FEATURES__ = "
-        f"{json.dumps(startup_features)};"
+        f"<script{nonce_attr}>window.__REFAST_PRELOADED_FEATURES__ = "
+        f"{_safe_json_for_script(startup_features)};"
         "window.__REFAST_STARTUP_FEATURES__ = "
-        f"{json.dumps(startup_features)};"
+        f"{_safe_json_for_script(startup_features)};"
         "window.__REFAST_LAZY_FEATURES__ = "
-        f"{json.dumps(sorted(lazy_features))};"
+        f"{_safe_json_for_script(sorted(lazy_features))};"
         "window.__REFAST_EXTENSIONS_READY__ = "
         f"{str(not bool(extension_script_map)).lower()};"
         "window.__REFAST_EXTENSION_SCRIPT_MAP__ = "
-        f"{json.dumps(extension_script_map)};"
+        f"{_safe_json_for_script(extension_script_map)};"
         "window.__REFAST_EXTENSION_COMPONENT_MAP__ = "
-        f"{json.dumps(extension_component_map)};"
+        f"{_safe_json_for_script(extension_component_map)};"
         "window.__REFAST_EXTENSION_LOADED__ = "
         "window.__REFAST_EXTENSION_LOADED__ || {};"
         f"window.__REFAST_DEBUG__ = {str(app.debug).lower()};"
@@ -248,10 +389,10 @@ def render_html_shell(app: RefastApp) -> str:
     # lazily load the rest on demand by component type.
     ext_loader_html = ""
     if extension_script_map:
-        script_map_json = json.dumps(extension_script_map)
-        component_map_json = json.dumps(extension_component_map)
-        startup_extensions_json = json.dumps(startup_extensions)
-        ext_loader_html = f"""<script type="module">
+        script_map_json = _safe_json_for_script(extension_script_map)
+        component_map_json = _safe_json_for_script(extension_component_map)
+        startup_extensions_json = _safe_json_for_script(startup_extensions)
+        ext_loader_html = f"""<script type="module"{nonce_attr}>
         window.__REFAST_EXTENSIONS_READY__ = false;
         window.__REFAST_EXTENSION_SCRIPT_MAP__ = {script_map_json};
         window.__REFAST_EXTENSION_COMPONENT_MAP__ = {component_map_json};
@@ -262,7 +403,9 @@ def render_html_shell(app: RefastApp) -> str:
 
         function loadScript(url, extName) {{
             return new Promise((resolve) => {{
-                const existing = document.querySelector('script[data-refast-ext="' + extName + '"][src="' + url + '"]');
+                const existing = Array.from(document.querySelectorAll('script[data-refast-ext]')).find(
+                    (el) => el.getAttribute('data-refast-ext') === extName && el.getAttribute('src') === url
+                );
                 if (existing) {{
                     if (existing.dataset.refastLoaded === '1') {{
                         resolve(true);
@@ -279,6 +422,11 @@ def render_html_shell(app: RefastApp) -> str:
                 s.src = url;
                 s.async = true;
                 s.setAttribute('data-refast-ext', extName);
+                const cspMeta = document.querySelector('meta[name="csp-nonce"]');
+                if (cspMeta) {{
+                    const nonce = cspMeta.getAttribute('content');
+                    if (nonce) s.setAttribute('nonce', nonce);
+                }}
                 s.onload = () => {{
                     s.dataset.refastLoaded = '1';
                     resolve(true);
@@ -337,12 +485,14 @@ def render_html_shell(app: RefastApp) -> str:
     if app.theme is not None:
         css_vars = app.theme.to_css_variables()
         if css_vars:
-            theme_style = f"<style data-refast-theme>\n{css_vars}\n</style>"
+            safe_css_vars = _escape_inline_style(css_vars)
+            theme_style = f"<style data-refast-theme{nonce_attr}>\n{safe_css_vars}\n</style>"
 
     # --- Favicon ---
     favicon_tag = ""
     if app.favicon:
-        favicon_tag = f'<link rel="icon" href="{app.favicon}">'
+        validated_favicon = _validate_asset_url(app.favicon, "favicon URL")
+        favicon_tag = f'<link rel="icon" href="{html.escape(validated_favicon, quote=True)}">'
 
     # --- Extra <head> tags ---
     head_tags_html = "\n    ".join(app._head_tags) if app._head_tags else ""
@@ -350,27 +500,34 @@ def render_html_shell(app: RefastApp) -> str:
     # --- Custom CSS (after extension CSS so user overrides win) ---
     custom_css_parts: list[str] = []
     for entry in app._custom_css:
-        if entry.startswith("http") or entry.startswith("/"):
-            custom_css_parts.append(f'<link rel="stylesheet" href="{entry}">')
+        is_url, val = _classify_custom_asset(entry)
+        if is_url:
+            custom_css_parts.append(
+                f'<link rel="stylesheet" href="{html.escape(val, quote=True)}">'
+            )
         else:
-            custom_css_parts.append(f"<style>{entry}</style>")
+            custom_css_parts.append(f"<style{nonce_attr}>{_escape_inline_style(val)}</style>")
     custom_css_html = "\n    ".join(custom_css_parts)
 
     # --- Custom JS (after client + extension scripts so globals exist) ---
     custom_js_parts: list[str] = []
     for entry in app._custom_js:
-        if entry.startswith("http") or entry.startswith("/"):
-            custom_js_parts.append(f'<script src="{entry}"></script>')
+        is_url, val = _classify_custom_asset(entry)
+        if is_url:
+            custom_js_parts.append(f'<script src="{html.escape(val, quote=True)}"></script>')
         else:
-            custom_js_parts.append(f"<script>{entry}</script>")
+            custom_js_parts.append(f"<script{nonce_attr}>{_escape_inline_script(val)}</script>")
     custom_js_html = "\n    ".join(custom_js_parts)
+
+    escaped_title = html.escape(app.title, quote=True)
 
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{app.title}</title>
+    {csp_meta_tag}
+    <title>{escaped_title}</title>
     {favicon_tag}
     {client_css}
     {preloads_html}
@@ -378,7 +535,7 @@ def render_html_shell(app: RefastApp) -> str:
     {ext_styles_html}
     {custom_css_html}
     {head_tags_html}
-    <style>
+    <style{nonce_attr}>
         @keyframes refast-spin {{ to {{ transform: rotate(360deg); }} }}
         #refast-loading-overlay {{
             position: fixed;

@@ -100,5 +100,5 @@ class CallbackEvent(Event[Any]):
     bound_args: dict[str, Any] = field(default_factory=dict)
 
 
-# Type alias for event handlers
-EventHandler = Callable[["Context", Event], Awaitable[Any]]
+# Type alias for event handlers (async or sync)
+EventHandler = Callable[["Context", Event], Awaitable[Any] | Any]

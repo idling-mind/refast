@@ -1,4 +1,4 @@
-import React, { useMemo, Suspense, Component, useEffect, useState } from 'react';
+import React, { useMemo, Suspense, Component, useEffect, useState, useSyncExternalStore } from 'react';
 import { ComponentTree, AnyActionRef } from '../types';
 import { useEventManager } from '../events/EventManager';
 import { componentRegistry } from './registry';
@@ -6,17 +6,119 @@ import { EventManagerInterface, createSingleActionExecutor } from '../utils/acti
 import { transformProps } from '../utils/propTransformer';
 import { refastBus } from '../utils/eventBus';
 
+function isDebugEnabled(): boolean {
+  return typeof window !== 'undefined' && window.__REFAST_DEBUG__ === true;
+}
+
+// ---------------------------------------------------------------------------
+// Shared Extension Store (O(1) window listeners instead of O(2N) per component)
+// ---------------------------------------------------------------------------
+
+interface ExtensionStoreSnapshot {
+  extensionsReady: boolean;
+  extensionEpoch: number;
+}
+
+const extensionStoreListeners = new Set<() => void>();
+let unsubExtensionsReady: (() => void) | null = null;
+let unsubExtensionLoaded: (() => void) | null = null;
+let extensionSnapshot: ExtensionStoreSnapshot = {
+  extensionsReady:
+    typeof window !== 'undefined'
+      ? ((window as Window & { __REFAST_EXTENSIONS_READY__?: boolean }).__REFAST_EXTENSIONS_READY__ ?? true)
+      : true,
+  extensionEpoch: 0,
+};
+
+function notifyExtensionStore(): void {
+  extensionStoreListeners.forEach((listener) => listener());
+}
+
+function bumpExtensionEpoch(): void {
+  extensionSnapshot = {
+    ...extensionSnapshot,
+    extensionEpoch: extensionSnapshot.extensionEpoch + 1,
+  };
+  notifyExtensionStore();
+}
+
+function subscribeExtensionStore(listener: () => void): () => void {
+  if (extensionStoreListeners.size === 0 && typeof window !== 'undefined') {
+    const winReady =
+      (window as Window & { __REFAST_EXTENSIONS_READY__?: boolean }).__REFAST_EXTENSIONS_READY__ ?? true;
+    if (winReady !== extensionSnapshot.extensionsReady) {
+      extensionSnapshot = { ...extensionSnapshot, extensionsReady: winReady };
+    }
+
+    unsubExtensionsReady = refastBus.on('refast:extensions-ready', () => {
+      if (!extensionSnapshot.extensionsReady) {
+        extensionSnapshot = { ...extensionSnapshot, extensionsReady: true };
+        notifyExtensionStore();
+      }
+    });
+
+    unsubExtensionLoaded = refastBus.on('refast:extension-loaded', () => {
+      bumpExtensionEpoch();
+    });
+  }
+
+  extensionStoreListeners.add(listener);
+
+  return () => {
+    extensionStoreListeners.delete(listener);
+    if (extensionStoreListeners.size === 0) {
+      unsubExtensionsReady?.();
+      unsubExtensionLoaded?.();
+      unsubExtensionsReady = null;
+      unsubExtensionLoaded = null;
+    }
+  };
+}
+
+function getExtensionStoreSnapshot(): ExtensionStoreSnapshot {
+  if (typeof window !== 'undefined') {
+    const winReady = (window as Window & { __REFAST_EXTENSIONS_READY__?: boolean })
+      .__REFAST_EXTENSIONS_READY__;
+    if (winReady === true && !extensionSnapshot.extensionsReady) {
+      extensionSnapshot = { ...extensionSnapshot, extensionsReady: true };
+    } else if (winReady === false && extensionSnapshot.extensionsReady) {
+      extensionSnapshot = { ...extensionSnapshot, extensionsReady: false };
+    }
+  }
+  return extensionSnapshot;
+}
+
+const SERVER_EXTENSION_SNAPSHOT: ExtensionStoreSnapshot = {
+  extensionsReady: true,
+  extensionEpoch: 0,
+};
+
+function useExtensionStore(): ExtensionStoreSnapshot {
+  return useSyncExternalStore(
+    subscribeExtensionStore,
+    getExtensionStoreSnapshot,
+    () => SERVER_EXTENSION_SNAPSHOT
+  );
+}
+
 /**
  * Error boundary that isolates render failures to a single component subtree.
- * Without this, a crash in any component (e.g. recharts hook errors) would
- * unmount the entire page.
+ * Wraps `ComponentObjectRenderer` so failures in `transformProps`,
+ * `buildChartElement`, and child component rendering are all caught, and
+ * automatically resets when the tree/props update.
  */
-interface ErrorBoundaryState { hasError: boolean; errorMessage: string }
-class ComponentErrorBoundary extends Component<
-  { children: React.ReactNode; componentType: string },
-  ErrorBoundaryState
-> {
-  constructor(props: { children: React.ReactNode; componentType: string }) {
+interface ErrorBoundaryProps {
+  children: React.ReactNode;
+  componentType: string;
+  resetKey?: unknown;
+}
+interface ErrorBoundaryState {
+  hasError: boolean;
+  errorMessage: string;
+}
+
+class ComponentErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  constructor(props: ErrorBoundaryProps) {
     super(props);
     this.state = { hasError: false, errorMessage: '' };
   }
@@ -25,14 +127,24 @@ class ComponentErrorBoundary extends Component<
     return { hasError: true, errorMessage: error.message };
   }
 
-  componentDidCatch(error: Error) {
+  componentDidUpdate(prevProps: ErrorBoundaryProps): void {
+    if (
+      this.state.hasError &&
+      (prevProps.resetKey !== this.props.resetKey ||
+        prevProps.componentType !== this.props.componentType)
+    ) {
+      this.setState({ hasError: false, errorMessage: '' });
+    }
+  }
+
+  componentDidCatch(error: Error): void {
     console.error(`[Refast] Error rendering <${this.props.componentType}>:`, error);
-    if (window.__REFAST_DEBUG__) {
+    if (isDebugEnabled()) {
       refastBus.emit('refast:debug-error', {
         type: 'React Render Error',
         message: `Error rendering <${this.props.componentType}>: ${error.message}`,
         timestamp: Date.now(),
-        details: { componentType: this.props.componentType, stack: error.stack }
+        details: { componentType: this.props.componentType, stack: error.stack },
       });
     }
   }
@@ -100,27 +212,25 @@ export function ComponentRenderer({ tree, onUpdate, ref, ...rest }: ComponentRen
     return <>{tree}</>;
   }
 
-  // Delegate object rendering to a sub-component to maintain hook rules
-  return <ComponentObjectRenderer tree={tree} onUpdate={onUpdate} ref={ref} {...rest} />;
+  // Wrap ComponentObjectRenderer in ComponentErrorBoundary so transformProps,
+  // buildChartElement, and child rendering failures are all isolated and recoverable.
+  return (
+    <ComponentErrorBoundary componentType={tree.type || 'Unknown'} resetKey={tree}>
+      <ComponentObjectRenderer tree={tree} onUpdate={onUpdate} ref={ref} {...rest} />
+    </ComponentErrorBoundary>
+  );
 }
 ComponentRenderer.displayName = 'ComponentRenderer';
 
-function ComponentObjectRenderer({ tree, onUpdate, ref, ...rest }: ComponentRendererProps & { tree: Extract<ComponentTree, object> }) {
+function ComponentObjectRenderer({
+  tree,
+  onUpdate,
+  ref,
+  ...rest
+}: ComponentRendererProps & { tree: Extract<ComponentTree, object> }) {
   const eventManager = useEventManager();
-  const [extensionsReady, setExtensionsReady] = useState<boolean>(
-    (window as Window & { __REFAST_EXTENSIONS_READY__?: boolean }).__REFAST_EXTENSIONS_READY__ ?? true,
-  );
+  const { extensionsReady, extensionEpoch } = useExtensionStore();
   const [extensionPending, setExtensionPending] = useState<boolean>(false);
-  const [extensionEpoch, setExtensionEpoch] = useState<number>(0);
-
-  useEffect(() => {
-    const win = window as Window & { __REFAST_EXTENSIONS_READY__?: boolean };
-    if (win.__REFAST_EXTENSIONS_READY__ === true) {
-      setExtensionsReady(true);
-      return;
-    }
-    return refastBus.on('refast:extensions-ready', () => setExtensionsReady(true));
-  }, []);
 
   if (!tree) {
     return null;
@@ -142,20 +252,12 @@ function ComponentObjectRenderer({ tree, onUpdate, ref, ...rest }: ComponentRend
   const Component = useMemo(() => componentRegistry.get(type), [type, extensionEpoch]);
 
   useEffect(() => {
-    return refastBus.on('refast:extension-loaded', () => setExtensionEpoch((v) => v + 1));
-  }, []);
-
-  useEffect(() => {
     if (Component) {
       setExtensionPending(false);
       return;
     }
 
-    if (!mappedExtension) {
-      return;
-    }
-
-    if (mappedExtensionLoaded) {
+    if (!mappedExtension || mappedExtensionLoaded) {
       return;
     }
 
@@ -169,7 +271,7 @@ function ComponentObjectRenderer({ tree, onUpdate, ref, ...rest }: ComponentRend
     load(mappedExtension).finally(() => {
       if (!cancelled) {
         setExtensionPending(false);
-        setExtensionEpoch((value) => value + 1);
+        bumpExtensionEpoch();
       }
     });
 
@@ -184,8 +286,11 @@ function ComponentObjectRenderer({ tree, onUpdate, ref, ...rest }: ComponentRend
     return transformProps(props, {
       id,
       resolveAction: (value) => createActionHandler(value, eventManager),
+      resolveComponentTree: (value) => (
+        <ComponentRenderer tree={value as ComponentTree} onUpdate={onUpdate} />
+      ),
     });
-  }, [props, id, eventManager]);
+  }, [props, id, eventManager, onUpdate]);
 
   // Render children
   const renderedChildren = useMemo(() => {
@@ -205,20 +310,20 @@ function ComponentObjectRenderer({ tree, onUpdate, ref, ...rest }: ComponentRend
         return <ComponentRenderer key={node.id || i} tree={node} onUpdate={onUpdate} />;
       }
 
-        const nProps: Record<string, unknown> = {
-          key: node.id || i,
-          ...transformProps(node.props || {}, {
-            resolveComponentTree: (value) => (
-              <ComponentRenderer tree={value as ComponentTree} onUpdate={onUpdate} />
-            ),
-          }),
-        };
+      const nProps: Record<string, unknown> = {
+        key: node.id || i,
+        ...transformProps(node.props || {}, {
+          resolveComponentTree: (value) => (
+            <ComponentRenderer tree={value as ComponentTree} onUpdate={onUpdate} />
+          ),
+        }),
+      };
 
-        const nChildren = (node.children || [])
-          .filter((c: any) => c != null && c !== 'None')
-          .map((c: any, ci: number) => buildChartElement(c, ci));
+      const nChildren = (node.children || [])
+        .filter((c: any) => c != null && c !== 'None')
+        .map((c: any, ci: number) => buildChartElement(c, ci));
 
-        return React.createElement(RComp, nProps, nChildren.length > 0 ? nChildren : undefined);
+      return React.createElement(RComp, nProps, nChildren.length > 0 ? nChildren : undefined);
     };
 
     return children
@@ -251,15 +356,16 @@ function ComponentObjectRenderer({ tree, onUpdate, ref, ...rest }: ComponentRend
       return <LazyFallback />;
     }
     console.warn(`Unknown component type: ${type}`);
-    if (window.__REFAST_DEBUG__) {
+    const debugMode = isDebugEnabled();
+    if (debugMode) {
       refastBus.emit('refast:debug-error', {
         type: 'Missing Component Definition',
         message: `Component type '${type}' is not registered in the client.`,
         timestamp: Date.now(),
-        details: { componentType: type, componentId: id, tree }
+        details: { componentType: type, componentId: id, tree },
       });
     }
-    if (!window.__REFAST_DEBUG__) {
+    if (!debugMode) {
       return null;
     }
     return (
@@ -269,7 +375,7 @@ function ComponentObjectRenderer({ tree, onUpdate, ref, ...rest }: ComponentRend
       >
         <span className="w-1.5 h-1.5 rounded-full bg-destructive animate-pulse" />
         Unknown: {type}
-        
+
         {/* Simple hover popup tooltip */}
         <span className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-96 p-4 rounded-lg border border-border bg-popover text-popover-foreground shadow-md invisible opacity-0 group-hover:visible group-hover:opacity-100 transition-opacity duration-150 z-50 pointer-events-auto text-left">
           <span className="block space-y-2">
@@ -289,14 +395,12 @@ function ComponentObjectRenderer({ tree, onUpdate, ref, ...rest }: ComponentRend
   }
 
   // Handle parentStyle for wrapper div
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { parentStyle, ...componentProps } = processedProps;
 
   // Determine if the component is lazy (needs Suspense boundary)
   const needsSuspense = componentRegistry.isLazy(type);
 
   // Only pass ref forward if this is actually a forwardRef capable component.
-  // Many internal or customized wrappers don't like having ref forced upon them.
   const isChart = componentRegistry.getChunkName(type) === 'charts';
   const shouldPassRef = !isChart;
 
@@ -315,12 +419,8 @@ function ComponentObjectRenderer({ tree, onUpdate, ref, ...rest }: ComponentRend
     <Suspense fallback={<LazyFallback />}>
       {componentElement}
     </Suspense>
-  ) : componentElement;
-
-  const bounded = (
-    <ComponentErrorBoundary componentType={type}>
-      {wrappedElement}
-    </ComponentErrorBoundary>
+  ) : (
+    componentElement
   );
 
   if (parentStyle) {
@@ -330,12 +430,12 @@ function ComponentObjectRenderer({ tree, onUpdate, ref, ...rest }: ComponentRend
         className="refast-component-wrapper"
         data-wrapper-for={id}
       >
-        {bounded}
+        {wrappedElement}
       </div>
     );
   }
 
-  return bounded;
+  return wrappedElement;
 }
 ComponentObjectRenderer.displayName = 'ComponentObjectRenderer';
 

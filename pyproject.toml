@@ -28,6 +28,7 @@ dependencies = [
     "uvicorn>=0.24.0",
     "websockets>=12.0",
     "python-multipart>=0.0.6",
+    "nh3>=0.2.18",
 ]
 
 [dependency-groups]
@@ -37,6 +38,7 @@ dev = [
     "pytest-cov>=4.1.0",
     "httpx>=0.25.0",
     "ruff>=0.1.0",
+    "hatchling>=1.21.0",
 ]
 
 [tool.hatch.build]
@@ -47,18 +49,22 @@ sources = ["src"]
 # and copies JS + CSS bundles into src/refast/static/
 
 [tool.hatch.build.targets.wheel]
-# Include the generated JS/CSS even though they are .gitignored
+# Include the generated JS/CSS, chunks, manifest, and compressed assets even though they are .gitignored
 artifacts = [
-    "src/refast/static/refast-client.js",
-    "src/refast/static/refast-client-core.js",
-    "src/refast/static/refast-client.css",
+    "src/refast/static/*.js",
+    "src/refast/static/*.css",
+    "src/refast/static/*.json",
+    "src/refast/static/*.gz",
+    "src/refast/static/*.br",
 ]
 
 [tool.hatch.build.targets.sdist]
 artifacts = [
-    "src/refast/static/refast-client.js",
-    "src/refast/static/refast-client-core.js",
-    "src/refast/static/refast-client.css",
+    "src/refast/static/*.js",
+    "src/refast/static/*.css",
+    "src/refast/static/*.json",
+    "src/refast/static/*.gz",
+    "src/refast/static/*.br",
 ]
 # Include the frontend source so sdist consumers can rebuild
 include = [
@@ -71,8 +77,9 @@ include = [
 ]
 exclude = [
     "src/refast/static/**/*.d.ts",
-    "src/refast/static/**/__tests__/",
-    "src/refast/static/**/test/",
+    "src/refast-client/dist/",
+    "src/refast-client/src/**/__tests__/",
+    "src/refast-client/src/**/test/",
     "src/refast-client/node_modules/",
     "src/refast-client/coverage/",
 ]
@@ -80,6 +87,9 @@ exclude = [
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+markers = [
+    "e2e: live browser Playwright E2E UI tests",
+]
 
 [tool.ruff]
 line-length = 100

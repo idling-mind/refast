@@ -5,6 +5,61 @@ import * as MenubarPrimitive from '@radix-ui/react-menubar';
 import { cn } from '../../utils';
 import { Icon } from './icon';
 
+/**
+ * Sanitize navigation `href` values to block `javascript:`, `vbscript:`,
+ * `data:`, `blob:`, and other unsafe URL schemes.
+ */
+function sanitizeNavHref(url: string | undefined, fallback = '#'): string {
+  if (typeof url !== 'string') return fallback;
+  // eslint-disable-next-line no-control-regex
+  const cleaned = url.replace(/[\u0000-\u001F\u007F]+/g, '').trim();
+  if (!cleaned) return fallback;
+
+  if (cleaned.startsWith('#') || cleaned.startsWith('?')) {
+    return cleaned;
+  }
+
+  // Block backslash protocol-relative trick (`/\evil.com`)
+  if (/^\/\\/.test(cleaned)) {
+    return fallback;
+  }
+
+  if (cleaned.startsWith('/') || cleaned.startsWith('./') || cleaned.startsWith('../')) {
+    // Allow protocol-relative // only if it resolves to http/https
+    if (cleaned.startsWith('//')) {
+      try {
+        const base = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+        const parsed = new URL(cleaned, base);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? cleaned : fallback;
+      } catch {
+        return fallback;
+      }
+    }
+    return cleaned;
+  }
+
+  const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(cleaned);
+  if (schemeMatch) {
+    const scheme = schemeMatch[1].toLowerCase();
+    if (scheme === 'http' || scheme === 'https' || scheme === 'mailto' || scheme === 'tel') {
+      return cleaned;
+    }
+    return fallback;
+  }
+
+  // Relative path without leading slash (e.g., "docs/intro")
+  try {
+    const base = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+    const parsed = new URL(cleaned, base);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return cleaned;
+    }
+  } catch {
+    return fallback;
+  }
+  return fallback;
+}
+
 // ============================================================================
 // Breadcrumb
 // ============================================================================
@@ -91,6 +146,8 @@ interface BreadcrumbLinkProps {
   id?: string;
   className?: string;
   href?: string;
+  target?: string;
+  rel?: string;
   onClick?: () => void;
   children?: React.ReactNode;
   'data-refast-id'?: string;
@@ -100,14 +157,21 @@ export function BreadcrumbLink({
   id,
   className,
   href = '#',
+  target,
+  rel,
   onClick,
   children,
   'data-refast-id': dataRefastId,
 }: BreadcrumbLinkProps): React.ReactElement<any> {
+  const safeHref = sanitizeNavHref(href, '#');
+  const resolvedRel = target === '_blank' ? 'noopener noreferrer' : rel;
+
   return (
     <a
       id={id}
-      href={href}
+      href={safeHref}
+      target={target}
+      rel={resolvedRel}
       onClick={(e) => {
         if (onClick) {
           e.preventDefault();
@@ -408,6 +472,8 @@ interface NavigationMenuLinkProps {
   id?: string;
   className?: string;
   href?: string;
+  target?: string;
+  rel?: string;
   active?: boolean;
   onClick?: () => void;
   children?: React.ReactNode;
@@ -418,15 +484,22 @@ export function NavigationMenuLink({
   id,
   className,
   href = '#',
+  target,
+  rel,
   active,
   onClick,
   children,
   'data-refast-id': dataRefastId,
 }: NavigationMenuLinkProps): React.ReactElement<any> {
+  const safeHref = sanitizeNavHref(href, '#');
+  const resolvedRel = target === '_blank' ? 'noopener noreferrer' : rel;
+
   return (
     <NavigationMenuPrimitive.Link
       id={id}
-      href={href}
+      href={safeHref}
+      target={target}
+      rel={resolvedRel}
       active={active}
       onClick={(e) => {
         if (onClick) {
@@ -524,6 +597,8 @@ interface PaginationLinkProps {
   id?: string;
   className?: string;
   href?: string;
+  target?: string;
+  rel?: string;
   active?: boolean;
   onClick?: () => void;
   children?: React.ReactNode;
@@ -534,15 +609,22 @@ export function PaginationLink({
   id,
   className,
   href = '#',
+  target,
+  rel,
   active,
   onClick,
   children,
   'data-refast-id': dataRefastId,
 }: PaginationLinkProps): React.ReactElement<any> {
+  const safeHref = sanitizeNavHref(href, '#');
+  const resolvedRel = target === '_blank' ? 'noopener noreferrer' : rel;
+
   return (
     <a
       id={id}
-      href={href}
+      href={safeHref}
+      target={target}
+      rel={resolvedRel}
       onClick={(e) => {
         if (onClick) {
           e.preventDefault();
@@ -570,6 +652,8 @@ interface PaginationPreviousProps {
   id?: string;
   className?: string;
   href?: string;
+  target?: string;
+  rel?: string;
   onClick?: () => void;
   'data-refast-id'?: string;
 }
@@ -578,13 +662,20 @@ export function PaginationPrevious({
   id,
   className,
   href = '#',
+  target,
+  rel,
   onClick,
   'data-refast-id': dataRefastId,
 }: PaginationPreviousProps): React.ReactElement<any> {
+  const safeHref = sanitizeNavHref(href, '#');
+  const resolvedRel = target === '_blank' ? 'noopener noreferrer' : rel;
+
   return (
     <a
       id={id}
-      href={href}
+      href={safeHref}
+      target={target}
+      rel={resolvedRel}
       onClick={(e) => {
         if (onClick) {
           e.preventDefault();
@@ -622,6 +713,8 @@ interface PaginationNextProps {
   id?: string;
   className?: string;
   href?: string;
+  target?: string;
+  rel?: string;
   onClick?: () => void;
   'data-refast-id'?: string;
 }
@@ -630,13 +723,20 @@ export function PaginationNext({
   id,
   className,
   href = '#',
+  target,
+  rel,
   onClick,
   'data-refast-id': dataRefastId,
 }: PaginationNextProps): React.ReactElement<any> {
+  const safeHref = sanitizeNavHref(href, '#');
+  const resolvedRel = target === '_blank' ? 'noopener noreferrer' : rel;
+
   return (
     <a
       id={id}
-      href={href}
+      href={safeHref}
+      target={target}
+      rel={resolvedRel}
       onClick={(e) => {
         if (onClick) {
           e.preventDefault();
@@ -1442,8 +1542,17 @@ export function SidebarProvider({
   // Keyboard shortcut
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (!event.key) return;
+      const target = event.target as HTMLElement | null;
+      const isEditable =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        Boolean(target?.isContentEditable);
+      if (isEditable) return;
+
       if (
-        event.key === SIDEBAR_KEYBOARD_SHORTCUT &&
+        event.key.toLowerCase() === SIDEBAR_KEYBOARD_SHORTCUT &&
         (event.metaKey || event.ctrlKey)
       ) {
         event.preventDefault();
@@ -1933,6 +2042,8 @@ interface SidebarMenuButtonProps {
   size?: 'default' | 'sm' | 'lg';
   onClick?: () => void;
   href?: string;
+  target?: string;
+  rel?: string;
   children?: React.ReactNode;
   'data-refast-id'?: string;
 }
@@ -1946,6 +2057,8 @@ export function SidebarMenuButton({
   size = 'default',
   onClick,
   href,
+  target,
+  rel,
   children,
   'data-refast-id': dataRefastId,
 }: SidebarMenuButtonProps): React.ReactElement<any> {
@@ -1969,10 +2082,14 @@ export function SidebarMenuButton({
   );
 
   if (href) {
+    const safeHref = sanitizeNavHref(href, '#');
+    const resolvedRel = target === '_blank' ? 'noopener noreferrer' : rel;
     return (
       <a
         id={id}
-        href={href}
+        href={safeHref}
+        target={target}
+        rel={resolvedRel}
         data-sidebar="menu-button"
         data-size={size}
         data-active={isActive}
@@ -2132,6 +2249,8 @@ interface SidebarMenuSubButtonProps {
   isActive?: boolean;
   size?: 'sm' | 'md';
   href?: string;
+  target?: string;
+  rel?: string;
   onClick?: () => void;
   children?: React.ReactNode;
   'data-refast-id'?: string;
@@ -2143,6 +2262,8 @@ export function SidebarMenuSubButton({
   isActive = false,
   size = 'md',
   href,
+  target,
+  rel,
   onClick,
   children,
   'data-refast-id': dataRefastId,
@@ -2156,10 +2277,14 @@ export function SidebarMenuSubButton({
   );
 
   if (href) {
+    const safeHref = sanitizeNavHref(href, '#');
+    const resolvedRel = target === '_blank' ? 'noopener noreferrer' : rel;
     return (
       <a
         id={id}
-        href={href}
+        href={safeHref}
+        target={target}
+        rel={resolvedRel}
         data-sidebar="menu-sub-button"
         data-size={size}
         data-active={isActive}

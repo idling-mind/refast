@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { FileUploader } from '../shadcn/file-uploader';
+import { FileUploader, formatBytes, matchesAccept } from '../shadcn/file-uploader';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -309,5 +309,218 @@ describe('FileUploader – showFileList', () => {
     await waitFor(() => {
       expect(screen.queryByText('hidden.txt')).toBeNull();
     });
+  });
+});
+
+// ─── Security & resilience (HIGH-04) ─────────────────────────────────────────
+
+describe('FileUploader – accept validation on drag-and-drop', () => {
+  it('matches MIME types, wildcards, and file extensions accurately', () => {
+    expect(matchesAccept(makeFile('pic.png', 10, 'image/png'), 'image/*')).toBe(true);
+    expect(matchesAccept(makeFile('doc.pdf', 10, 'application/pdf'), 'image/*')).toBe(false);
+    expect(matchesAccept(makeFile('data.csv', 10, 'text/plain'), '.csv,.tsv')).toBe(true);
+    expect(matchesAccept(makeFile('evil.exe', 10, 'application/x-msdownload'), '.csv,image/*')).toBe(false);
+    expect(matchesAccept(makeFile('report.pdf', 10, 'application/pdf'), 'application/pdf')).toBe(true);
+  });
+
+  it('rejects disallowed dropped files when accept is configured', async () => {
+    const onSelect = vi.fn();
+    const mockXhr = vi.fn().mockImplementation(() => ({
+      open: vi.fn(),
+      send: vi.fn(),
+      abort: vi.fn(),
+      setRequestHeader: vi.fn(),
+      upload: { onprogress: null },
+      onload: null,
+      onerror: null,
+      onabort: null,
+      status: 200,
+      responseText: JSON.stringify({ files: [{ id: 'ok', name: 'ok.png', size: 10, content_type: 'image/png' }] }),
+    }));
+    // @ts-expect-error: jsdom override
+    global.XMLHttpRequest = mockXhr;
+
+    const { container } = render(<FileUploader accept="image/*,.csv" onSelect={onSelect} />);
+    const dropZone = container.querySelector('[role="button"]') as HTMLElement;
+    const badFile = makeFile('payload.html', 20, 'text/html');
+
+    const dropEvent = createEvent.drop(dropZone);
+    Object.defineProperty(dropEvent, 'dataTransfer', {
+      value: { files: [badFile], items: [], types: ['Files'] },
+    });
+
+    await act(async () => {
+      fireEvent(dropZone, dropEvent);
+    });
+
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="alert"]')).toHaveTextContent(/not an accepted file type/i);
+  });
+});
+
+describe('FileUploader – XHR abort & lifecycle cleanup', () => {
+  it('aborts in-flight XHR when a file is removed and suppresses completion callbacks', async () => {
+    const xhrInstances: any[] = [];
+    const mockXhr = vi.fn().mockImplementation(() => {
+      const instance: any = {
+        open: vi.fn(),
+        send: vi.fn(),
+        abort: vi.fn(() => {
+          instance.onabort?.();
+        }),
+        setRequestHeader: vi.fn(),
+        upload: { onprogress: null },
+        onload: null,
+        onerror: null,
+        onabort: null,
+        status: 200,
+        responseText: JSON.stringify({ files: [{ id: 'u1', name: 'slow.txt', size: 20, content_type: 'text/plain' }] }),
+      };
+      xhrInstances.push(instance);
+      return instance;
+    });
+    // @ts-expect-error: jsdom override
+    global.XMLHttpRequest = mockXhr;
+
+    const onUploadComplete = vi.fn();
+    const onUploadError = vi.fn();
+    const { container } = render(
+      <FileUploader onUploadComplete={onUploadComplete} onUploadError={onUploadError} />
+    );
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    triggerFileSelect(input, [makeFile('slow.txt', 20)]);
+
+    await waitFor(() => expect(screen.getByText('slow.txt')).toBeInTheDocument());
+    expect(xhrInstances).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('button', { name: /Remove slow\.txt/i }));
+
+    expect(xhrInstances[0].abort).toHaveBeenCalledOnce();
+    // Even if onload somehow fires late, callbacks must not fire
+    xhrInstances[0].onload?.();
+    await Promise.resolve();
+    expect(onUploadComplete).not.toHaveBeenCalled();
+    expect(onUploadError).not.toHaveBeenCalled();
+  });
+
+  it('aborts previous in-flight XHR when replaced in multiple=false mode', async () => {
+    const xhrInstances: any[] = [];
+    const mockXhr = vi.fn().mockImplementation(() => {
+      const instance: any = {
+        open: vi.fn(),
+        send: vi.fn(),
+        abort: vi.fn(() => {
+          instance.onabort?.();
+        }),
+        setRequestHeader: vi.fn(),
+        upload: { onprogress: null },
+        onload: null,
+        onerror: null,
+        onabort: null,
+        status: 200,
+        responseText: JSON.stringify({ files: [{ id: 'u2', name: 'second.txt', size: 20, content_type: 'text/plain' }] }),
+      };
+      xhrInstances.push(instance);
+      return instance;
+    });
+    // @ts-expect-error: jsdom override
+    global.XMLHttpRequest = mockXhr;
+
+    const { container } = render(<FileUploader multiple={false} />);
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+
+    triggerFileSelect(input, [makeFile('first.txt', 20)]);
+    await waitFor(() => expect(xhrInstances).toHaveLength(1));
+
+    triggerFileSelect(input, [makeFile('second.txt', 20)]);
+    await waitFor(() => expect(xhrInstances).toHaveLength(2));
+
+    expect(xhrInstances[0].abort).toHaveBeenCalledOnce();
+    expect(screen.queryByText('first.txt')).toBeNull();
+    expect(screen.getByText('second.txt')).toBeInTheDocument();
+  });
+
+  it('aborts active XHRs on unmount', async () => {
+    const xhrInstances: any[] = [];
+    const mockXhr = vi.fn().mockImplementation(() => {
+      const instance: any = {
+        open: vi.fn(),
+        send: vi.fn(),
+        abort: vi.fn(() => {
+          instance.onabort?.();
+        }),
+        setRequestHeader: vi.fn(),
+        upload: { onprogress: null },
+        onload: null,
+        onerror: null,
+        onabort: null,
+        status: 200,
+        responseText: JSON.stringify({ files: [{ id: 'u3', name: 'u.txt', size: 10, content_type: 'text/plain' }] }),
+      };
+      xhrInstances.push(instance);
+      return instance;
+    });
+    // @ts-expect-error: jsdom override
+    global.XMLHttpRequest = mockXhr;
+
+    const onUploadComplete = vi.fn();
+    const { container, unmount } = render(<FileUploader onUploadComplete={onUploadComplete} />);
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    triggerFileSelect(input, [makeFile('u.txt', 10)]);
+    await waitFor(() => expect(xhrInstances).toHaveLength(1));
+
+    unmount();
+    expect(xhrInstances[0].abort).toHaveBeenCalledOnce();
+    expect(onUploadComplete).not.toHaveBeenCalled();
+  });
+
+  it('handles rapid back-to-back drops without losing entries or exceeding maxFiles', async () => {
+    const mockXhr = vi.fn().mockImplementation(() => ({
+      open: vi.fn(),
+      send: vi.fn(),
+      abort: vi.fn(),
+      setRequestHeader: vi.fn(),
+      upload: { onprogress: null },
+      onload: null,
+      onerror: null,
+      onabort: null,
+      status: 200,
+      responseText: JSON.stringify({ files: [{ id: 'r', name: 'r.txt', size: 10, content_type: 'text/plain' }] }),
+    }));
+    // @ts-expect-error: jsdom override
+    global.XMLHttpRequest = mockXhr;
+
+    const { container } = render(<FileUploader multiple maxFiles={3} />);
+    const dropZone = container.querySelector('[role="button"]') as HTMLElement;
+
+    const makeDrop = (files: File[]) => {
+      const ev = createEvent.drop(dropZone);
+      Object.defineProperty(ev, 'dataTransfer', {
+        value: { files, items: [], types: ['Files'] },
+      });
+      return ev;
+    };
+
+    await act(async () => {
+      fireEvent(dropZone, makeDrop([makeFile('f1.txt', 10), makeFile('f2.txt', 10)]));
+      fireEvent(dropZone, makeDrop([makeFile('f3.txt', 10), makeFile('f4.txt', 10)]));
+    });
+
+    expect(screen.getByText('f1.txt')).toBeInTheDocument();
+    expect(screen.getByText('f2.txt')).toBeInTheDocument();
+    expect(screen.getByText('f3.txt')).toBeInTheDocument();
+    expect(screen.queryByText('f4.txt')).toBeNull();
+  });
+});
+
+describe('formatBytes edge cases', () => {
+  it('handles 0, negative, NaN, Infinity, TB, PB, and > PB sizes safely', () => {
+    expect(formatBytes(0)).toBe('0 B');
+    expect(formatBytes(-512)).toBe('0 B');
+    expect(formatBytes(Number.NaN)).toBe('0 B');
+    expect(formatBytes(Number.POSITIVE_INFINITY)).toBe('0 B');
+    expect(formatBytes(1024 ** 4)).toBe('1 TB');
+    expect(formatBytes(1024 ** 5)).toBe('1 PB');
+    expect(formatBytes(1024 ** 6)).toBe('1024 PB');
   });
 });

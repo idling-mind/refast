@@ -4,6 +4,10 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 
+class SessionConflictError(Exception):
+    """Raised when a session write fails an optimistic concurrency check."""
+
+
 class SessionStore(ABC):
     """
     Abstract base class for session storage backends.
@@ -32,6 +36,8 @@ class SessionStore(ABC):
                 pass
         ```
     """
+
+    supports_cas: bool = False
 
     @abstractmethod
     async def get(self, session_id: str) -> dict[str, Any] | None:

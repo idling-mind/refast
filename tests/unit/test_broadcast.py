@@ -245,3 +245,118 @@ class TestBroadcastManager:
         assert task1 is task2
 
         await broadcaster.stop()
+
+
+class TestBroadcastManagerResilience:
+    """Tests for BroadcastManager queue bounds, fanout timeouts, eviction, and PubSub."""
+
+    @pytest.mark.asyncio
+    async def test_bounded_queue_handles_queue_full_cleanly(self):
+        """queue_broadcast bounds queue size and returns False on QueueFull."""
+        broadcaster = BroadcastManager(maxsize=2)
+        assert broadcaster.queue_broadcast("", "e1", {"n": 1}) is True
+        assert broadcaster.queue_broadcast("", "e2", {"n": 2}) is True
+        assert broadcaster.queue_broadcast("", "e3", {"n": 3}) is False
+        assert broadcaster._queue.qsize() == 2
+
+    @pytest.mark.asyncio
+    async def test_process_queue_calls_task_done_even_on_error(self):
+        """_process_queue calls task_done() in finally even if broadcast raises."""
+        import asyncio
+
+        stream = EventStream()
+        broadcaster = BroadcastManager(stream, maxsize=10)
+        broadcaster.broadcast = AsyncMock(side_effect=RuntimeError("send failed"))  # type: ignore[method-assign]
+
+        await broadcaster.start()
+        try:
+            broadcaster.queue_broadcast("", "test:err", {"x": 1})
+            await asyncio.wait_for(broadcaster._queue.join(), timeout=2.0)
+        finally:
+            await broadcaster.stop()
+
+    @pytest.mark.asyncio
+    async def test_broadcast_snapshot_and_slow_consumer_eviction(self):
+        """Slow consumer times out concurrently and is evicted from stream."""
+        import asyncio
+        import time
+
+        stream = EventStream()
+        broadcaster = BroadcastManager(stream, send_timeout=0.05)
+
+        fast_ws = AsyncMock()
+        slow_ws = AsyncMock()
+
+        async def slow_send(_data):
+            await asyncio.sleep(1.0)
+
+        slow_ws.send_json.side_effect = slow_send
+
+        fast = WebSocketConnection(
+            connected=True, websocket=fast_ws, session_id="s-fast", send_timeout=0.05
+        )
+        slow = WebSocketConnection(
+            connected=True, websocket=slow_ws, session_id="s-slow", send_timeout=0.05
+        )
+        stream._connections[fast.id] = fast
+        stream._connections[slow.id] = slow
+        stream._session_connections["s-fast"] = {fast.id}
+        stream._session_connections["s-slow"] = {slow.id}
+
+        start = time.monotonic()
+        count = await broadcaster.broadcast("notify", {"ok": True})
+        elapsed = time.monotonic() - start
+
+        assert count == 1
+        assert elapsed < 0.5
+        assert fast.id in stream._connections
+        assert slow.id not in stream._connections
+        assert "s-slow" not in stream._session_connections
+
+    @pytest.mark.asyncio
+    async def test_pubsub_backend_publish_subscribe_and_close(self):
+        """BroadcastManager integrates with PubSubBackend without echo loops."""
+        from refast.events.broadcast import PubSubBackend
+
+        class InMemoryPubSub:
+            def __init__(self):
+                self.published: list[BroadcastMessage] = []
+                self.handler = None
+                self.closed = False
+
+            async def publish(self, message: BroadcastMessage) -> None:
+                self.published.append(message)
+
+            async def subscribe(self, handler) -> None:
+                self.handler = handler
+
+            async def close(self) -> None:
+                self.closed = True
+
+        pubsub = InMemoryPubSub()
+        assert isinstance(pubsub, PubSubBackend)
+
+        stream = EventStream()
+        conn = WebSocketConnection(connected=True)
+        conn.subscribe("room:1")
+        conn.send = AsyncMock(return_value=True)
+        stream._connections[conn.id] = conn
+
+        broadcaster = BroadcastManager(stream, pubsub=pubsub)
+        await broadcaster.start()
+        assert pubsub.handler is not None
+
+        # Publishing locally pushes to pubsub
+        await broadcaster.broadcast_to_channel("room:1", "chat", {"msg": "hi"})
+        assert len(pubsub.published) == 1
+        assert pubsub.published[0].channel == "room:1"
+
+        # Receiving remote pubsub message delivers locally WITHOUT re-publishing
+        remote_msg = BroadcastMessage(channel="room:1", event_type="remote", data={"msg": "peer"})
+        await pubsub.handler(remote_msg)
+        assert len(pubsub.published) == 1  # No echo loop
+        assert conn.send.await_count == 2
+
+        await broadcaster.stop()
+        assert pubsub.closed is True
+

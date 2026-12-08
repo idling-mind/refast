@@ -33,6 +33,17 @@ describe('debounce', () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(count).toBe(1);
   });
+
+  it('cancels pending invocation when cancel() is called', async () => {
+    let count = 0;
+    const fn = debounce(() => count++, 40);
+
+    fn();
+    fn.cancel();
+
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(count).toBe(0);
+  });
 });
 
 describe('throttle', () => {

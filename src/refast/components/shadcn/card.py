@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from refast.components.base import ChildrenType, Component
+from refast.components.base import ChildrenType, Component, serialize_action
 
 
 class Card(Component):
@@ -70,7 +70,7 @@ class Card(Component):
         }
 
         if self.on_click:
-            props["on_click"] = self.on_click.serialize()
+            props["on_click"] = serialize_action(self.on_click)
 
         return {
             "type": self.component_type,

@@ -1,28 +1,39 @@
-"""Session middleware for automatic session handling."""
+"""Pure ASGI session middleware for HTTP and WebSocket session handling."""
 
-from collections.abc import Callable
-from typing import TYPE_CHECKING
+import base64
+import hashlib
+import hmac
+import logging
+import re
+import secrets
+from http.cookies import SimpleCookie
 
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
-from starlette.responses import Response
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.requests import HTTPConnection, cookie_parser
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from refast.session.session import Session, SessionData
 from refast.session.stores.base import SessionStore
 from refast.session.stores.memory import MemorySessionStore
 
-if TYPE_CHECKING:
-    from fastapi import FastAPI
+logger = logging.getLogger(__name__)
+
+_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
+_MAX_COOKIE_VALUE_LENGTH = 256
 
 
-class SessionMiddleware(BaseHTTPMiddleware):
+class SessionMiddleware:
     """
-    Middleware that handles session lifecycle.
+    Pure ASGI middleware that handles session lifecycle for HTTP and WebSocket connections.
 
-    - Loads session from cookie
-    - Attaches session to request state
-    - Saves session after response
-    - Sets session cookie
+    - Extracts and verifies HMAC-SHA256 signed session cookies
+    - Loads session from store (or creates a fresh lazy session)
+    - Attaches session to ``scope["state"]["session"]`` (accessible via
+      ``request.state.session`` and ``websocket.state.session``)
+    - Persists modified/rotated sessions (including on exceptions) and emits ``Set-Cookie``
+    - Deletes the session cookie without resurrecting data when ``session.destroy()`` is called
+    - Touches sliding TTL on read-only existing sessions without emitting unnecessary ``Set-Cookie``
+    - Avoids emitting phantom cookies for unmodified anonymous sessions
 
     Example:
         ```python
@@ -42,22 +53,17 @@ class SessionMiddleware(BaseHTTPMiddleware):
             session.set("visits", session.get("visits", 0) + 1)
             return {"visits": session.get("visits")}
         ```
-
-    Attributes:
-        store: The session store backend
-        cookie_name: Name of the session cookie
-        cookie_max_age: Cookie max age in seconds
     """
 
     def __init__(
         self,
-        app: "FastAPI",
+        app: ASGIApp,
         store: SessionStore | None = None,
         cookie_name: str = "refast_session",
         cookie_max_age: int = 3600,
         cookie_path: str = "/",
         cookie_domain: str | None = None,
-        cookie_secure: bool = False,
+        cookie_secure: bool | None = None,
         cookie_httponly: bool = True,
         cookie_samesite: str = "lax",
         secret_key: str | None = None,
@@ -66,18 +72,18 @@ class SessionMiddleware(BaseHTTPMiddleware):
         Initialize the session middleware.
 
         Args:
-            app: The FastAPI application
+            app: The ASGI application
             store: Session store backend (defaults to MemorySessionStore)
             cookie_name: Name of the session cookie
             cookie_max_age: Cookie max age in seconds
             cookie_path: Cookie path
             cookie_domain: Cookie domain
-            cookie_secure: Whether cookie requires HTTPS
+            cookie_secure: Whether cookie requires HTTPS (None = auto-detect from scheme)
             cookie_httponly: Whether cookie is HTTP-only
             cookie_samesite: Cookie SameSite policy
-            secret_key: Secret key for signing (future use)
+            secret_key: Secret key for HMAC-SHA256 cookie signing
         """
-        super().__init__(app)
+        self.app = app
         self.store = store or MemorySessionStore()
         self.cookie_name = cookie_name
         self.cookie_max_age = cookie_max_age
@@ -86,78 +92,193 @@ class SessionMiddleware(BaseHTTPMiddleware):
         self.cookie_secure = cookie_secure
         self.cookie_httponly = cookie_httponly
         self.cookie_samesite = cookie_samesite
-        self.secret_key = secret_key
 
-    async def dispatch(
+        if secret_key:
+            self.secret_key = secret_key
+        else:
+            self.secret_key = secrets.token_urlsafe(32)
+            logger.warning(
+                "SessionMiddleware initialized without a secret_key; generated an ephemeral "
+                "per-process secret key. Sessions will not survive restarts or work across "
+                "multiple workers. Provide an explicit secret_key in production."
+            )
+        self._secret_bytes = self.secret_key.encode("utf-8")
+
+    def _sign_session_id(self, session_id: str) -> str:
+        """Sign a session ID with HMAC-SHA256 producing ``<session_id>.<sig>``."""
+        digest = hmac.new(
+            self._secret_bytes,
+            session_id.encode("utf-8"),
+            hashlib.sha256,
+        ).digest()
+        sig = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+        return f"{session_id}.{sig}"
+
+    def _verify_cookie_value(self, raw_value: str | None) -> str | None:
+        """Verify an HMAC-SHA256 signed cookie value and return the session ID or None."""
+        if not raw_value or not isinstance(raw_value, str):
+            return None
+        if len(raw_value) > _MAX_COOKIE_VALUE_LENGTH or "." not in raw_value:
+            return None
+
+        session_id, sig = raw_value.rsplit(".", 1)
+        if not _SESSION_ID_RE.fullmatch(session_id):
+            return None
+
+        expected_digest = hmac.new(
+            self._secret_bytes,
+            session_id.encode("utf-8"),
+            hashlib.sha256,
+        ).digest()
+        expected_sig = base64.urlsafe_b64encode(expected_digest).rstrip(b"=").decode("ascii")
+        if not hmac.compare_digest(sig, expected_sig):
+            return None
+
+        return session_id
+
+    def _extract_cookie_from_scope(self, scope: Scope) -> str | None:
+        """Extract the raw session cookie value from ASGI scope headers."""
+        headers = Headers(scope=scope)
+        cookie_headers = headers.getlist("cookie")
+        if not cookie_headers:
+            return None
+        parsed = cookie_parser("; ".join(cookie_headers))
+        return parsed.get(self.cookie_name)
+
+    def _is_secure_cookie(self, scope: Scope) -> bool:
+        """Determine whether the Secure cookie attribute should be set."""
+        if self.cookie_secure is not None:
+            return self.cookie_secure
+        return scope.get("scheme") in ("https", "wss")
+
+    def _format_set_cookie(
         self,
-        request: Request,
-        call_next: Callable[[Request], Response],
-    ) -> Response:
+        value: str,
+        *,
+        max_age: int | None,
+        secure: bool,
+        expires: str | None = None,
+    ) -> str:
+        """Build an RFC-compliant Set-Cookie header value."""
+        cookie: SimpleCookie[str] = SimpleCookie()
+        cookie[self.cookie_name] = value
+        morsel = cookie[self.cookie_name]
+        if max_age is not None:
+            morsel["max-age"] = str(max_age)
+        if expires is not None:
+            morsel["expires"] = expires
+        if self.cookie_path:
+            morsel["path"] = self.cookie_path
+        if self.cookie_domain:
+            morsel["domain"] = self.cookie_domain
+        if secure:
+            morsel["secure"] = True
+        if self.cookie_httponly:
+            morsel["httponly"] = True
+        if self.cookie_samesite:
+            morsel["samesite"] = self.cookie_samesite
+        return cookie.output(header="").strip()
+
+    async def _load_session(self, session_id: str | None) -> tuple[Session, bool]:
         """
-        Process request with session handling.
+        Load an existing session from the store or create a new one.
 
         Args:
-            request: The incoming request
-            call_next: The next handler in the chain
+            session_id: Verified session ID from cookie, or None
 
         Returns:
-            The response with session cookie set
-        """
-        # Get session ID from cookie
-        session_id = request.cookies.get(self.cookie_name)
-
-        # Load or create session
-        session = await self._load_session(session_id)
-
-        # Attach to request
-        request.state.session = session
-
-        # Process request
-        response = await call_next(request)
-
-        # Save session if modified
-        if session.is_modified:
-            await session.save()
-
-        # Set cookie
-        response.set_cookie(
-            key=self.cookie_name,
-            value=session.id,
-            max_age=self.cookie_max_age,
-            path=self.cookie_path,
-            domain=self.cookie_domain,
-            secure=self.cookie_secure,
-            httponly=self.cookie_httponly,
-            samesite=self.cookie_samesite,
-        )
-
-        return response
-
-    async def _load_session(self, session_id: str | None) -> Session:
-        """
-        Load session from store or create new one.
-
-        Args:
-            session_id: The session ID from cookie
-
-        Returns:
-            The loaded or new session
+            Tuple of ``(session, loaded_from_store)``
         """
         if session_id:
             data = await self.store.get(session_id)
-            if data:
-                session_data = SessionData.from_dict(data)
-                if not session_data.is_expired():
-                    return Session(session_data, self.store)
+            if data is not None:
+                try:
+                    session_data = SessionData.from_dict(data)
+                except ValueError as exc:
+                    logger.warning(
+                        "Corrupted session data in store for session %r: %s",
+                        session_id,
+                        exc,
+                    )
+                else:
+                    if not session_data.is_expired():
+                        return Session(session_data, self.store, is_new=False), True
+                    await self.store.delete(session_id)
 
-        # Create new session
-        session_data = SessionData()
-        return Session(session_data, self.store)
+        return Session(SessionData(), self.store, is_new=True), False
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Process HTTP and WebSocket ASGI scopes with session lifecycle handling."""
+        scope_type = scope.get("type")
+        if scope_type not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+
+        raw_cookie = self._extract_cookie_from_scope(scope)
+        verified_session_id = self._verify_cookie_value(raw_cookie)
+        session, loaded_from_store = await self._load_session(verified_session_id)
+
+        state = scope.setdefault("state", {})
+        state["session"] = session
+
+        if scope_type == "websocket":
+            try:
+                await self.app(scope, receive, send)
+            finally:
+                if session.is_destroyed:
+                    pass
+                elif session.is_modified or session._rotated:
+                    await session.save(ttl=self.cookie_max_age)
+                elif loaded_from_store:
+                    await self.store.touch(session.id, self.cookie_max_age)
+            return
+
+        # HTTP scope
+        secure = self._is_secure_cookie(scope)
+
+        async def send_wrapper(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                if session.is_destroyed:
+                    headers = MutableHeaders(scope=message)
+                    headers.append(
+                        "set-cookie",
+                        self._format_set_cookie(
+                            "",
+                            max_age=0,
+                            secure=secure,
+                            expires="Thu, 01 Jan 1970 00:00:00 GMT",
+                        ),
+                    )
+                elif session.is_modified or session._rotated:
+                    await session.save(ttl=self.cookie_max_age)
+                    cookie_max_age = session._compute_effective_ttl(self.cookie_max_age)
+                    if cookie_max_age is None:
+                        cookie_max_age = self.cookie_max_age
+                    signed_value = self._sign_session_id(session.id)
+                    headers = MutableHeaders(scope=message)
+                    headers.append(
+                        "set-cookie",
+                        self._format_set_cookie(
+                            signed_value,
+                            max_age=cookie_max_age,
+                            secure=secure,
+                        ),
+                    )
+                elif loaded_from_store:
+                    await self.store.touch(session.id, self.cookie_max_age)
+
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_wrapper)
+        finally:
+            if not session.is_destroyed and (session.is_modified or session._rotated):
+                await session.save(ttl=self.cookie_max_age)
 
 
-def get_session(request: Request) -> Session:
+def get_session(request: HTTPConnection) -> Session:
     """
-    Dependency to get session from request.
+    Dependency to get session from an HTTP request or WebSocket connection.
 
     Example:
         ```python
@@ -169,9 +290,9 @@ def get_session(request: Request) -> Session:
         ```
 
     Args:
-        request: The FastAPI request
+        request: The FastAPI Request or WebSocket connection
 
     Returns:
-        The session from request state
+        The session from connection state
     """
     return request.state.session

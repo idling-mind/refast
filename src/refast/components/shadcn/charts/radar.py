@@ -33,11 +33,18 @@ class RadarChart(Component):
         end_angle: int = -270,
         children: ChildrenType = None,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.data = data
         self.margin = margin or {"top": 0, "right": 0, "left": 0, "bottom": 0}
         self.cx = cx
@@ -50,19 +57,23 @@ class RadarChart(Component):
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
+        props: dict[str, Any] = {
+            "data": self.data,
+            "margin": self.margin,
+            "cx": self.cx,
+            "cy": self.cy,
+            "inner_radius": self.inner_radius,
+            "outer_radius": self.outer_radius,
+            "start_angle": self.start_angle,
+            "end_angle": self.end_angle,
+            **self._serialize_extra_props(),
+        }
+        if self.class_name:
+            props["class_name"] = self.class_name
         return {
             "type": self.component_type,
             "id": self.id,
-            "props": {
-                "data": self.data,
-                "margin": self.margin,
-                "cx": self.cx,
-                "cy": self.cy,
-                "inner_radius": self.inner_radius,
-                "outer_radius": self.outer_radius,
-                "start_angle": self.start_angle,
-                "end_angle": self.end_angle,
-            },
+            "props": props,
             "children": self._render_children(),
         }
 
@@ -95,11 +106,18 @@ class Radar(SeriesMixin, Component):
         stroke: str | None = None,
         stroke_width: int = 2,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.data_key = data_key
         self.label = label
         self.color = color
@@ -107,20 +125,22 @@ class Radar(SeriesMixin, Component):
         self.fill_opacity = fill_opacity
         self.stroke = stroke if stroke is not None else self.fill
         self.stroke_width = stroke_width
-        self.props = extra_props or {}
 
     def render(self) -> dict[str, Any]:
+        props: dict[str, Any] = {
+            "data_key": self.data_key,
+            "fill": self.fill,
+            "fill_opacity": self.fill_opacity,
+            "stroke": self.stroke,
+            "stroke_width": self.stroke_width,
+            **self._serialize_extra_props(),
+        }
+        if self.class_name:
+            props["class_name"] = self.class_name
         return {
             "type": self.component_type,
             "id": self.id,
-            "props": {
-                "data_key": self.data_key,
-                "fill": self.fill,
-                "fill_opacity": self.fill_opacity,
-                "stroke": self.stroke,
-                "stroke_width": self.stroke_width,
-                **self.props,
-            },
+            "props": props,
         }
 
 
@@ -132,18 +152,27 @@ class PolarGrid(Component):
     def __init__(
         self,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
-        self.props = extra_props or {}
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
 
     def render(self) -> dict[str, Any]:
+        props = self._serialize_extra_props()
+        if self.class_name:
+            props["class_name"] = self.class_name
         return {
             "type": self.component_type,
             "id": self.id,
-            "props": self.props,
+            "props": props,
         }
 
 
@@ -158,26 +187,35 @@ class PolarAngleAxis(Component):
         type: str = "category",
         tick: bool | dict[str, Any] = True,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.data_key = data_key
         self.type = type
         self.tick = tick
-        self.props = extra_props or {}
 
     def render(self) -> dict[str, Any]:
+        props: dict[str, Any] = {
+            "data_key": self.data_key,
+            "type": self.type,
+            "tick": self.tick,
+            **self._serialize_extra_props(),
+        }
+        if self.class_name:
+            props["class_name"] = self.class_name
         return {
             "type": self.component_type,
             "id": self.id,
-            "props": {
-                "data_key": self.data_key,
-                "type": self.type,
-                "tick": self.tick,
-                **self.props,
-            },
+            "props": props,
         }
 
 
@@ -193,26 +231,35 @@ class PolarRadiusAxis(Component):
         tick: bool | dict[str, Any] = True,
         domain: list[int | str] | None = None,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.angle = angle
         self.type = type
         self.tick = tick
         self.domain = domain
-        self.props = extra_props or {}
 
     def render(self) -> dict[str, Any]:
+        props: dict[str, Any] = {
+            "angle": self.angle,
+            "type": self.type,
+            "tick": self.tick,
+            "domain": self.domain,
+            **self._serialize_extra_props(),
+        }
+        if self.class_name:
+            props["class_name"] = self.class_name
         return {
             "type": self.component_type,
             "id": self.id,
-            "props": {
-                "angle": self.angle,
-                "type": self.type,
-                "tick": self.tick,
-                "domain": self.domain,
-                **self.props,
-            },
+            "props": props,
         }

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections import deque
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.testclient import TestClient
 
 from refast.security.rate_limit import (
     RateLimitConfig,
@@ -49,10 +52,11 @@ class TestRateLimitEntry:
     """Tests for RateLimitEntry dataclass."""
 
     def test_default_empty(self) -> None:
-        """Test entry starts empty."""
+        """Test entry starts empty and uses a deque."""
         entry = RateLimitEntry()
         assert entry.count == 0
-        assert entry.requests == []
+        assert isinstance(entry.requests, deque)
+        assert len(entry.requests) == 0
 
     def test_add_request(self) -> None:
         """Test adding requests."""
@@ -134,13 +138,32 @@ class TestRateLimiter:
         key = limiter._get_key(request)
         assert key == "192.168.1.1"
 
-    def test_get_key_forwarded(self, limiter: RateLimiter) -> None:
-        """Test key extraction with X-Forwarded-For."""
+    def test_get_key_ignores_untrusted_forwarded_header(self, limiter: RateLimiter) -> None:
+        """Test X-Forwarded-For is ignored by default (prevents spoofing bypass)."""
         request = MagicMock()
+        request.client.host = "203.0.113.99"
         request.headers = {"X-Forwarded-For": "10.0.0.1, 10.0.0.2"}
 
         key = limiter._get_key(request)
-        assert key == "10.0.0.1"
+        assert key == "203.0.113.99"
+
+    def test_get_key_trusted_proxy_right_to_left(self) -> None:
+        """Test X-Forwarded-For is parsed right-to-left skipping trusted proxies."""
+        limiter = RateLimiter(trusted_proxies=["10.0.0.0/8", "127.0.0.1"])
+
+        # Spoofed leftmost IP "1.2.3.4" must be ignored; real client is "198.51.100.7"
+        request = MagicMock()
+        request.client.host = "10.0.0.2"
+        request.headers = {"X-Forwarded-For": "1.2.3.4, 198.51.100.7, 10.0.0.5"}
+
+        assert limiter._get_key(request) == "198.51.100.7"
+
+        # Untrusted direct peer spoofing X-Forwarded-For must be ignored
+        untrusted_req = MagicMock()
+        untrusted_req.client.host = "203.0.113.50"
+        untrusted_req.headers = {"X-Forwarded-For": "198.51.100.7"}
+
+        assert limiter._get_key(untrusted_req) == "203.0.113.50"
 
     def test_get_key_custom_func(self) -> None:
         """Test custom key function."""
@@ -363,3 +386,98 @@ class TestRateLimitFunction:
             await handler(request)
 
         assert exc_info.value.status_code == 429
+
+
+class TestRateLimiterHardening:
+    """Tests for bounded entries, accurate reset, async concurrency, and route signatures."""
+
+    @pytest.mark.asyncio
+    async def test_max_entries_bounds_memory_with_lru_eviction(self) -> None:
+        """Test _entries never exceeds max_entries."""
+        limiter = RateLimiter(max_requests=5, window_seconds=60, max_entries=3)
+
+        for i in range(10):
+            req = MagicMock()
+            req.client.host = f"192.0.2.{i}"
+            req.headers = {}
+            allowed, _ = await limiter.is_allowed(req)
+            assert allowed is True
+
+        stats = await limiter.get_stats()
+        assert stats["total_keys"] <= 3
+        assert stats["max_entries"] == 3
+        # Most recent 3 IPs should remain
+        assert set(stats["entries"].keys()) == {"192.0.2.7", "192.0.2.8", "192.0.2.9"}
+
+    @pytest.mark.asyncio
+    async def test_accurate_reset_seconds_from_oldest_entry(self) -> None:
+        """Test reset seconds reflects oldest request expiration, not always full window."""
+        limiter = RateLimiter(max_requests=2, window_seconds=60)
+        req = MagicMock()
+        req.client.host = "198.51.100.1"
+        req.headers = {}
+
+        # Pre-populate with an entry 40 seconds old and one 5 seconds old
+        now = datetime.now(UTC)
+        entry = RateLimitEntry()
+        entry.add_request(now=now - timedelta(seconds=40))
+        entry.add_request(now=now - timedelta(seconds=5))
+        limiter._entries["198.51.100.1"] = entry
+
+        allowed, info = await limiter.is_allowed(req)
+        assert allowed is False
+        assert 18 <= info["reset"] <= 21
+
+    @pytest.mark.asyncio
+    async def test_limit_decorator_no_async_race_on_key_func(self) -> None:
+        """Test concurrent @limiter.limit(key=...) calls do not mutate limiter.config.key_func."""
+        limiter = RateLimiter(max_requests=2, window_seconds=60)
+        assert limiter.config.key_func is None
+
+        @limiter.limit(key=lambda r: r.headers.get("X-Custom", "missing"))
+        async def custom_handler(request: MagicMock) -> str:
+            await asyncio.sleep(0.02)
+            return "custom"
+
+        @limiter.limit
+        async def default_handler(request: MagicMock) -> str:
+            await asyncio.sleep(0.02)
+            return "default"
+
+        req_custom = MagicMock()
+        req_custom.client.host = "10.1.1.1"
+        req_custom.headers = {"X-Custom": "tenant-A"}
+
+        req_default = MagicMock()
+        req_default.client.host = "10.1.1.2"
+        req_default.headers = {}
+
+        results = await asyncio.gather(
+            custom_handler(req_custom),
+            default_handler(req_default),
+            custom_handler(req_custom),
+            default_handler(req_default),
+        )
+        assert results == ["custom", "default", "custom", "default"]
+        assert limiter.config.key_func is None
+
+        stats = await limiter.get_stats()
+        assert stats["entries"]["tenant-A"] == 2
+        assert stats["entries"]["10.1.1.2"] == 2
+
+    def test_limit_decorator_with_fastapi_path_params_before_request(self) -> None:
+        """Test @limiter.limit extracts Request even when path params precede it."""
+        limiter = RateLimiter(max_requests=2, window_seconds=60)
+        app = FastAPI()
+
+        @app.get("/items/{item_id}")
+        @limiter.limit
+        async def get_item(item_id: int, request: Request) -> dict[str, int | str]:
+            return {"item_id": item_id, "method": request.method}
+
+        client = TestClient(app)
+        assert client.get("/items/1").status_code == 200
+        assert client.get("/items/2").status_code == 200
+        resp = client.get("/items/3")
+        assert resp.status_code == 429
+        assert "Retry-After" in resp.headers

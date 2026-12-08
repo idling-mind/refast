@@ -13,5 +13,8 @@ export const STANDARD_ICON_SIZES: Record<ComponentSize, number> = {
  */
 export function getIconSize(size?: ComponentSize, defaultSize: number = 16): number {
   if (!size) return defaultSize;
-  return STANDARD_ICON_SIZES[size] ?? defaultSize;
+  if (!Object.prototype.hasOwnProperty.call(STANDARD_ICON_SIZES, size)) {
+    return defaultSize;
+  }
+  return STANDARD_ICON_SIZES[size];
 }

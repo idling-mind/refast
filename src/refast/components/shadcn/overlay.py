@@ -2,7 +2,7 @@
 
 from typing import Any, Literal
 
-from refast.components.base import ChildrenType, Component
+from refast.components.base import ChildrenType, Component, serialize_action
 
 
 class OverlayComponent(Component):
@@ -39,7 +39,7 @@ class OverlayComponent(Component):
         if self.open is not None:
             props["open"] = self.open
         if self.on_open_change:
-            props["on_open_change"] = self.on_open_change.serialize()
+            props["on_open_change"] = serialize_action(self.on_open_change)
         if self.backdrop is not None:
             props["backdrop"] = self.backdrop
         if self.modal is not None:
@@ -127,6 +127,13 @@ class Dialog(OverlayComponent):
         self.max_height = max_height
         self.add_children(children)
 
+    def _traversal_children(self) -> list[Component]:
+        """Include ``trigger`` in tree traversal when present."""
+        children = super()._traversal_children()
+        if isinstance(self.trigger, Component):
+            children.append(self.trigger)
+        return children
+
     def render(self) -> dict[str, Any]:
         props = {
             "confirm_label": self.confirm_label,
@@ -142,12 +149,14 @@ class Dialog(OverlayComponent):
         if self.description is not None:
             props["description"] = self.description
         if self.on_confirm:
-            props["on_confirm"] = self.on_confirm.serialize()
+            props["on_confirm"] = serialize_action(self.on_confirm)
         if self.on_cancel:
-            props["on_cancel"] = self.on_cancel.serialize()
+            props["on_cancel"] = serialize_action(self.on_cancel)
         if self.trigger is not None:
             props["trigger"] = (
-                self.trigger.render() if hasattr(self.trigger, "render") else self.trigger
+                self._render_component(self.trigger)
+                if isinstance(self.trigger, Component)
+                else (self.trigger.render() if hasattr(self.trigger, "render") else self.trigger)
             )
         if self.width is not None:
             props["width"] = self.width
@@ -174,7 +183,7 @@ class DialogTrigger(Component):
     def __init__(
         self,
         children: ChildrenType = None,
-        as_child: bool = False,
+        as_child: bool = True,
         id: str | None = None,
         class_name: str = "",
         style: dict[str, Any] | None = None,
@@ -429,7 +438,7 @@ class DialogAction(Component):
         }
 
         if self.on_click:
-            props["on_click"] = self.on_click.serialize()
+            props["on_click"] = serialize_action(self.on_click)
 
         return {
             "type": self.component_type,
@@ -471,7 +480,7 @@ class DialogCancel(Component):
         }
 
         if self.on_click:
-            props["on_click"] = self.on_click.serialize()
+            props["on_click"] = serialize_action(self.on_click)
 
         return {
             "type": self.component_type,
@@ -611,7 +620,7 @@ class SheetClose(Component):
     def __init__(
         self,
         children: ChildrenType = None,
-        as_child: bool = False,
+        as_child: bool = True,
         id: str | None = None,
         class_name: str = "",
         style: dict[str, Any] | None = None,
@@ -887,6 +896,13 @@ class Popover(Component):
         self.align = align
         self.add_children(children)
 
+    def _traversal_children(self) -> list[Component]:
+        """Include ``trigger`` in tree traversal when present."""
+        children = super()._traversal_children()
+        if isinstance(self.trigger, Component):
+            children.append(self.trigger)
+        return children
+
     def render(self) -> dict[str, Any]:
         props = {
             "default_open": self.default_open,
@@ -901,10 +917,12 @@ class Popover(Component):
         if self.open is not None:
             props["open"] = self.open
         if self.on_open_change:
-            props["on_open_change"] = self.on_open_change.serialize()
+            props["on_open_change"] = serialize_action(self.on_open_change)
         if self.trigger is not None:
             props["trigger"] = (
-                self.trigger.render() if hasattr(self.trigger, "render") else self.trigger
+                self._render_component(self.trigger)
+                if isinstance(self.trigger, Component)
+                else (self.trigger.render() if hasattr(self.trigger, "render") else self.trigger)
             )
 
         return {
@@ -923,7 +941,7 @@ class PopoverTrigger(Component):
     def __init__(
         self,
         children: ChildrenType = None,
-        as_child: bool = False,
+        as_child: bool = True,
         id: str | None = None,
         class_name: str = "",
         style: dict[str, Any] | None = None,
@@ -1055,6 +1073,13 @@ class HoverCard(Component):
         self.align = align
         self.add_children(children)
 
+    def _traversal_children(self) -> list[Component]:
+        """Include ``trigger`` in tree traversal when present."""
+        children = super()._traversal_children()
+        if isinstance(self.trigger, Component):
+            children.append(self.trigger)
+        return children
+
     def render(self) -> dict[str, Any]:
         props = {
             "default_open": self.default_open,
@@ -1071,10 +1096,12 @@ class HoverCard(Component):
         if self.open is not None:
             props["open"] = self.open
         if self.on_open_change:
-            props["on_open_change"] = self.on_open_change.serialize()
+            props["on_open_change"] = serialize_action(self.on_open_change)
         if self.trigger is not None:
             props["trigger"] = (
-                self.trigger.render() if hasattr(self.trigger, "render") else self.trigger
+                self._render_component(self.trigger)
+                if isinstance(self.trigger, Component)
+                else (self.trigger.render() if hasattr(self.trigger, "render") else self.trigger)
             )
 
         return {
@@ -1093,7 +1120,7 @@ class HoverCardTrigger(Component):
     def __init__(
         self,
         children: ChildrenType = None,
-        as_child: bool = False,
+        as_child: bool = True,
         id: str | None = None,
         class_name: str = "",
         style: dict[str, Any] | None = None,
@@ -1227,7 +1254,7 @@ class DropdownMenu(Component):
         if self.open is not None:
             props["open"] = self.open
         if self.on_open_change:
-            props["on_open_change"] = self.on_open_change.serialize()
+            props["on_open_change"] = serialize_action(self.on_open_change)
 
         return {
             "type": self.component_type,
@@ -1360,7 +1387,7 @@ class DropdownMenuItem(Component):
         }
 
         if self.on_select:
-            props["on_select"] = self.on_select.serialize()
+            props["on_select"] = serialize_action(self.on_select)
 
         return {
             "type": self.component_type,
@@ -1479,7 +1506,7 @@ class DropdownMenuCheckboxItem(Component):
         }
 
         if self.on_checked_change:
-            props["on_checked_change"] = self.on_checked_change.serialize()
+            props["on_checked_change"] = serialize_action(self.on_checked_change)
 
         return {
             "type": self.component_type,
@@ -1524,7 +1551,7 @@ class DropdownMenuRadioGroup(Component):
         }
 
         if self.on_value_change:
-            props["on_value_change"] = self.on_value_change.serialize()
+            props["on_value_change"] = serialize_action(self.on_value_change)
 
         return {
             "type": self.component_type,
@@ -1849,7 +1876,7 @@ class ContextMenuItem(Component):
         }
 
         if self.on_select:
-            props["on_select"] = self.on_select.serialize()
+            props["on_select"] = serialize_action(self.on_select)
 
         return {
             "type": self.component_type,
@@ -1930,7 +1957,7 @@ class ContextMenuCheckboxItem(Component):
         }
 
         if self.on_checked_change:
-            props["on_checked_change"] = self.on_checked_change.serialize()
+            props["on_checked_change"] = serialize_action(self.on_checked_change)
 
         return {
             "type": self.component_type,
@@ -2042,7 +2069,7 @@ class DrawerTrigger(Component):
     def __init__(
         self,
         children: ChildrenType = None,
-        as_child: bool = False,
+        as_child: bool = True,
         id: str | None = None,
         class_name: str = "",
         style: dict[str, Any] | None = None,
@@ -2273,7 +2300,7 @@ class DrawerClose(Component):
     def __init__(
         self,
         children: ChildrenType = None,
-        as_child: bool = False,
+        as_child: bool = True,
         id: str | None = None,
         class_name: str = "",
         style: dict[str, Any] | None = None,

@@ -34,9 +34,17 @@ class Slot(Component):
         id: str | None = None,
         class_name: str = "",
         fallback: Component | None = None,
+        style: dict[str, Any] | None = None,
+        parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, class_name=class_name, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.add_children(children)
         self.fallback = fallback
 
@@ -50,14 +58,18 @@ class Slot(Component):
     def render(self) -> dict[str, Any]:
         children = self._render_children()
         if not children and self.fallback:
-            children = [self.fallback.render()]
+            children = [
+                self._render_component(self.fallback)
+                if isinstance(self.fallback, Component)
+                else self.fallback
+            ]
 
         return {
             "type": self.component_type,
             "id": self.id,
             "props": {
                 "class_name": self.class_name,
-                **self.extra_props,
+                **self._serialize_extra_props(),
             },
             "children": children,
         }

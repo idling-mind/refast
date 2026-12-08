@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -15,6 +16,38 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RUNNER_SCRIPT = Path(__file__).resolve().parent / "run_playwright_ui_tests.mjs"
+PLAYWRIGHT_DIR = REPO_ROOT / "src" / "refast-client" / "node_modules" / "playwright"
+STATIC_BUNDLE = REPO_ROOT / "src" / "refast" / "static" / "refast-client.js"
+
+
+def _check_e2e_prerequisites() -> None:
+    """Verify Node.js, Playwright, and compiled static assets are available.
+
+    Skips cleanly in Python-only environments unless ``REFAST_REQUIRE_E2E=1`` is set,
+    in which case missing prerequisites fail the test immediately so CI never
+    silently skips browser coverage.
+    """
+    missing: list[str] = []
+    if shutil.which("node") is None:
+        missing.append("Node.js (`node`) on PATH")
+    if not PLAYWRIGHT_DIR.is_dir():
+        missing.append(f"Playwright package at {PLAYWRIGHT_DIR}")
+    if not STATIC_BUNDLE.is_file():
+        missing.append(f"compiled frontend bundle at {STATIC_BUNDLE}")
+
+    if not missing:
+        return
+
+    detail = (
+        "Live-browser Playwright E2E prerequisites missing: "
+        + "; ".join(missing)
+        + ". Run `uv sync` (with Node.js installed and without REFAST_SKIP_FRONTEND_BUILD) "
+        + "or build `src/refast-client` before running E2E tests."
+    )
+    require_e2e = os.environ.get("REFAST_REQUIRE_E2E", "").strip().lower() in ("1", "true", "yes")
+    if require_e2e:
+        pytest.fail(detail)
+    pytest.skip(detail)
 
 
 def _find_free_port() -> int:
@@ -61,6 +94,8 @@ def _terminate_process(proc: subprocess.Popen[str]) -> None:
 @pytest.mark.e2e
 def test_playwright_live_browser_ui_suite() -> None:
     """Spawn a live Uvicorn Refast server and run all Chromium Playwright E2E scenarios."""
+    _check_e2e_prerequisites()
+
     port = _find_free_port()
     base_url = f"http://127.0.0.1:{port}"
 

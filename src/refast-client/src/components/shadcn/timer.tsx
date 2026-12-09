@@ -14,7 +14,11 @@ export interface TimerProps {
   onTick?: () => void;
 }
 
-export function Timer({ interval = 1000, enabled = true, onTick }: TimerProps) {
+const MIN_INTERVAL_MS = 100;
+const MAX_INTERVAL_MS = 2_147_483_647;
+const DEFAULT_INTERVAL_MS = 1000;
+
+export function Timer({ interval = DEFAULT_INTERVAL_MS, enabled = true, onTick }: TimerProps) {
   // Keep a stable ref to the latest onTick so the interval closure never
   // captures a stale version.
   const onTickRef = useRef(onTick);
@@ -22,15 +26,21 @@ export function Timer({ interval = 1000, enabled = true, onTick }: TimerProps) {
     onTickRef.current = onTick;
   });
 
+  const hasOnTick = Boolean(onTick);
+  const safeInterval =
+    typeof interval === 'number' && Number.isFinite(interval)
+      ? Math.min(Math.max(interval, MIN_INTERVAL_MS), MAX_INTERVAL_MS)
+      : DEFAULT_INTERVAL_MS;
+
   useEffect(() => {
-    if (!enabled || !onTick) return;
+    if (!enabled || !hasOnTick) return;
 
     const id = setInterval(() => {
       onTickRef.current?.();
-    }, interval);
+    }, safeInterval);
 
     return () => clearInterval(id);
-  }, [enabled, interval, onTick]);
+  }, [enabled, safeInterval, hasOnTick]);
 
   return null;
 }

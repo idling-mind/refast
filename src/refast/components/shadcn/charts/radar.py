@@ -2,11 +2,11 @@
 
 from typing import Any
 
-from refast.components.base import ChildrenType, Component
-from refast.components.shadcn.charts.base import SeriesMixin
+from refast.components.base import ChildrenType
+from refast.components.shadcn.charts.base import ChartComponent, SeriesMixin
 
 
-class RadarChart(Component):
+class RadarChart(ChartComponent):
     """
     Radar chart component.
 
@@ -33,11 +33,18 @@ class RadarChart(Component):
         end_angle: int = -270,
         children: ChildrenType = None,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.data = data
         self.margin = margin or {"top": 0, "right": 0, "left": 0, "bottom": 0}
         self.cx = cx
@@ -50,10 +57,8 @@ class RadarChart(Component):
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": {
+        return self._render_chart(
+            {
                 "data": self.data,
                 "margin": self.margin,
                 "cx": self.cx,
@@ -63,11 +68,11 @@ class RadarChart(Component):
                 "start_angle": self.start_angle,
                 "end_angle": self.end_angle,
             },
-            "children": self._render_children(),
-        }
+            include_children=True,
+        )
 
 
-class Radar(SeriesMixin, Component):
+class Radar(SeriesMixin, ChartComponent):
     """
     Radar component for RadarChart.
 
@@ -95,11 +100,18 @@ class Radar(SeriesMixin, Component):
         stroke: str | None = None,
         stroke_width: int = 2,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.data_key = data_key
         self.label = label
         self.color = color
@@ -107,24 +119,21 @@ class Radar(SeriesMixin, Component):
         self.fill_opacity = fill_opacity
         self.stroke = stroke if stroke is not None else self.fill
         self.stroke_width = stroke_width
-        self.props = extra_props or {}
 
     def render(self) -> dict[str, Any]:
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": {
+        return self._render_chart(
+            {
                 "data_key": self.data_key,
                 "fill": self.fill,
                 "fill_opacity": self.fill_opacity,
                 "stroke": self.stroke,
                 "stroke_width": self.stroke_width,
-                **self.props,
             },
-        }
+            include_children=False,
+        )
 
 
-class PolarGrid(Component):
+class PolarGrid(ChartComponent):
     """Polar grid for RadarChart."""
 
     component_type: str = "PolarGrid"
@@ -132,22 +141,24 @@ class PolarGrid(Component):
     def __init__(
         self,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
-        self.props = extra_props or {}
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
 
     def render(self) -> dict[str, Any]:
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": self.props,
-        }
+        return self._render_chart(include_children=False)
 
 
-class PolarAngleAxis(Component):
+class PolarAngleAxis(ChartComponent):
     """Polar angle axis for RadarChart."""
 
     component_type: str = "PolarAngleAxis"
@@ -158,30 +169,34 @@ class PolarAngleAxis(Component):
         type: str = "category",
         tick: bool | dict[str, Any] = True,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.data_key = data_key
         self.type = type
         self.tick = tick
-        self.props = extra_props or {}
 
     def render(self) -> dict[str, Any]:
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": {
+        return self._render_chart(
+            {
                 "data_key": self.data_key,
                 "type": self.type,
                 "tick": self.tick,
-                **self.props,
             },
-        }
+            include_children=False,
+        )
 
 
-class PolarRadiusAxis(Component):
+class PolarRadiusAxis(ChartComponent):
     """Polar radius axis for RadarChart/RadialBarChart."""
 
     component_type: str = "PolarRadiusAxis"
@@ -193,26 +208,30 @@ class PolarRadiusAxis(Component):
         tick: bool | dict[str, Any] = True,
         domain: list[int | str] | None = None,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.angle = angle
         self.type = type
         self.tick = tick
         self.domain = domain
-        self.props = extra_props or {}
 
     def render(self) -> dict[str, Any]:
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": {
+        return self._render_chart(
+            {
                 "angle": self.angle,
                 "type": self.type,
                 "tick": self.tick,
                 "domain": self.domain,
-                **self.props,
             },
-        }
+            include_children=False,
+        )

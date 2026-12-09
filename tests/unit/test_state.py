@@ -1,5 +1,7 @@
 """Tests for State class."""
 
+import asyncio
+
 import pytest
 from pydantic import BaseModel
 
@@ -191,3 +193,99 @@ class TestStateInitialCopy:
         """Test State with None initial."""
         state = State(None)
         assert state.to_dict() == {}
+
+    def test_state_deep_copies_nested_initial_and_to_dict(self):
+        """Nested mutable objects in initial dict and to_dict() must not alias state."""
+        initial = {"nested": {"items": [1, 2]}}
+        state = State(initial)
+
+        initial["nested"]["items"].append(999)
+        assert state["nested"]["items"] == [1, 2]
+
+        snapshot = state.to_dict()
+        snapshot["nested"]["items"].append(888)
+        assert state["nested"]["items"] == [1, 2]
+
+
+class TestStateAttributeAccess:
+    """Tests for attribute-style access on State."""
+
+    def test_attribute_read_write_and_increment(self):
+        """ctx.state.count += 1 works as documented."""
+
+        class AppState(BaseModel):
+            count: int = 0
+            user: str | None = None
+
+        state = State(AppState())
+        assert state.count == 0
+        state.count += 1
+        assert state.count == 1
+        assert state["count"] == 1
+
+        state.user = "Alice"
+        assert state.user == "Alice"
+        assert state.get("user") == "Alice"
+
+    def test_attribute_delete(self):
+        """del state.key removes key from state data."""
+        state = State({"foo": "bar"})
+        del state.foo
+        assert "foo" not in state
+        with pytest.raises(AttributeError):
+            del state.foo
+
+    def test_missing_attribute_raises_attribute_error(self):
+        """Accessing an unknown attribute raises AttributeError."""
+        state = State({"a": 1})
+        with pytest.raises(AttributeError):
+            _ = state.missing
+
+    def test_cannot_shadow_methods_via_setattr(self):
+        """Setting an attribute with the same name as a State method raises AttributeError."""
+        state = State()
+        with pytest.raises(AttributeError):
+            state.get = "shadow"  # type: ignore[method-assign]
+        # Bracket notation still works for keys named "get"
+        state["get"] = "allowed"
+        assert state["get"] == "allowed"
+        assert callable(state.get)
+
+    def test_private_dunder_attrs_do_not_hit_data(self):
+        """Private/dunder attributes raise AttributeError rather than leaking into _data."""
+        state = State({"_secret": "hidden"})
+        with pytest.raises(AttributeError):
+            _ = state._secret
+
+
+class TestStateConcurrency:
+    """Tests for asyncio.Lock concurrency helpers on State."""
+
+    @pytest.mark.asyncio
+    async def test_state_lock_serializes_async_updates(self):
+        """async with state.lock(): prevents interleaved read-modify-write races."""
+        state = State({"count": 0})
+
+        async def worker():
+            async with state.lock():
+                current = state.count
+                await asyncio.sleep(0.005)
+                state.count = current + 1
+
+        await asyncio.gather(*(worker() for _ in range(10)))
+        assert state.count == 10
+
+    @pytest.mark.asyncio
+    async def test_state_atomic_context_manager(self):
+        """async with state.atomic() as s: yields state while holding the lock."""
+        state = State({"count": 0})
+
+        async def worker():
+            async with state.atomic() as s:
+                current = s.count
+                await asyncio.sleep(0.005)
+                s.count = current + 1
+
+        await asyncio.gather(*(worker() for _ in range(10)))
+        assert state.count == 10
+

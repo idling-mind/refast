@@ -8,11 +8,12 @@ import * as DialogPrimitive from '@radix-ui/react-dialog';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
 import * as HoverCardPrimitive from '@radix-ui/react-hover-card';
 import { cn } from '../../utils';
+import { registerBoundMethods } from '../../utils/actionExecutor';
 import type { BaseProps, ChildrenProp } from './types';
 import { Icon } from './icon';
 
 // ============================================================================
-// Overlay Context
+// Overlay Context & Helpers
 // ============================================================================
 
 interface OverlayContextType {
@@ -25,9 +26,50 @@ interface OverlayContextType {
   side?: 'top' | 'right' | 'bottom' | 'left';
   align?: 'start' | 'center' | 'end';
   sideOffset?: number;
+  contentClassName?: string;
+  contentStyle?: React.CSSProperties;
 }
 
 const OverlayContext = React.createContext<OverlayContextType>({ backdrop: true, isModal: true });
+
+function getSingleValidElement(node: React.ReactNode): React.ReactElement | null {
+  if (React.Children.count(node) !== 1) return null;
+  const first = React.Children.toArray(node)[0];
+  return React.isValidElement(first) ? first : null;
+}
+
+function hasCompositionalChildren(
+  children: React.ReactNode,
+  componentTypes: ReadonlySet<React.ComponentType<any>>,
+  componentNames: ReadonlySet<string>
+): boolean {
+  let found = false;
+  React.Children.forEach(children, (child) => {
+    if (found || !React.isValidElement(child)) return;
+    const props = child.props as Record<string, unknown> | undefined;
+    if (props && props['data-refast-compositional']) {
+      found = true;
+      return;
+    }
+    if (typeof child.type === 'function' && componentTypes.has(child.type as React.ComponentType<any>)) {
+      found = true;
+      return;
+    }
+    if (props && 'tree' in props && typeof props.tree === 'object' && props.tree !== null) {
+      const tree = props.tree as { type?: string; props?: Record<string, unknown> };
+      if ((tree.type && componentNames.has(tree.type)) || tree.props?.['data-refast-compositional']) {
+        found = true;
+        return;
+      }
+    }
+    if (child.type === React.Fragment && props?.children) {
+      if (hasCompositionalChildren(props.children as React.ReactNode, componentTypes, componentNames)) {
+        found = true;
+      }
+    }
+  });
+  return found;
+}
 
 
 // ============================================================================
@@ -75,15 +117,31 @@ export function useBoundOverlay({
       el.id = id;
     }
 
-    (el as any).open = () => handleOpenChange(true);
-    (el as any).show = () => handleOpenChange(true);
-    (el as any).expand = () => handleOpenChange(true);
-    (el as any).close = () => handleOpenChange(false);
-    (el as any).hide = () => handleOpenChange(false);
-    (el as any).collapse = () => handleOpenChange(false);
-    (el as any).toggle = () => handleOpenChange(!openRef.current);
+    const openFn = () => handleOpenChange(true);
+    const closeFn = () => handleOpenChange(false);
+    const toggleFn = () => handleOpenChange(!openRef.current);
+
+    const unregister = registerBoundMethods(el, {
+      open: openFn,
+      show: openFn,
+      expand: openFn,
+      close: closeFn,
+      hide: closeFn,
+      collapse: closeFn,
+      toggle: toggleFn,
+    });
+
+    // Keep element properties for direct imperative access and existing unit tests
+    (el as any).open = openFn;
+    (el as any).show = openFn;
+    (el as any).expand = openFn;
+    (el as any).close = closeFn;
+    (el as any).hide = closeFn;
+    (el as any).collapse = closeFn;
+    (el as any).toggle = toggleFn;
 
     return () => {
+      unregister();
       delete (el as any).open;
       delete (el as any).show;
       delete (el as any).expand;
@@ -148,8 +206,9 @@ export function Dialog({
   height,
   maxWidth,
   maxHeight,
+  'data-refast-id': dataRefastId,
   ...props
-}: DialogProps) {
+}: DialogProps & { 'data-refast-id'?: string }) {
   const { open, handleOpenChange, wrapperRef } = useBoundOverlay({
     id,
     openProp,
@@ -177,20 +236,29 @@ export function Dialog({
     ...(maxHeight !== undefined ? { maxHeight } : (height !== undefined && { maxHeight: 'none' })),
   };
 
+  const isCompositional = !trigger && hasCompositionalChildren(
+    children,
+    new Set([DialogContent, DialogTrigger]),
+    new Set(['DialogContent', 'DialogTrigger'])
+  );
+
+  const rootOpenProps = openProp === undefined ? { defaultOpen } : {};
+  const triggerElement = getSingleValidElement(trigger);
+
   const renderContent = () => {
-    if (!trigger && children && React.Children.count(children) > 0) {
+    if (isCompositional) {
       return (
-        <DialogPrimitive.Root open={open} defaultOpen={defaultOpen} onOpenChange={handleOpenChange} modal={isModal}>
+        <DialogPrimitive.Root open={open} {...rootOpenProps} onOpenChange={handleOpenChange} modal={isModal}>
           {children}
         </DialogPrimitive.Root>
       );
     }
 
     return (
-      <DialogPrimitive.Root open={open} defaultOpen={defaultOpen} onOpenChange={handleOpenChange} modal={isModal}>
+      <DialogPrimitive.Root open={open} {...rootOpenProps} onOpenChange={handleOpenChange} modal={isModal}>
         {trigger && (
-          <DialogPrimitive.Trigger asChild>
-            {trigger}
+          <DialogPrimitive.Trigger asChild={!!triggerElement}>
+            {triggerElement ?? trigger}
           </DialogPrimitive.Trigger>
         )}
         <DialogPrimitive.Portal>
@@ -281,8 +349,19 @@ export function Dialog({
   };
 
   return (
-    <div id={id} ref={wrapperRef} style={{ display: 'contents' }}>
-      <OverlayContext.Provider value={{ backdrop, isModal, width, height, maxWidth, maxHeight }}>
+    <div id={id} ref={wrapperRef} style={{ display: 'contents' }} data-refast-id={dataRefastId}>
+      <OverlayContext.Provider
+        value={{
+          backdrop,
+          isModal,
+          width,
+          height,
+          maxWidth,
+          maxHeight,
+          contentClassName: isCompositional ? className : undefined,
+          contentStyle: isCompositional ? style : undefined,
+        }}
+      >
         {renderContent()}
       </OverlayContext.Provider>
     </div>
@@ -293,37 +372,46 @@ export function Dialog({
 // Dialog (Compositional API)
 // ============================================================================
 
-export interface DialogTriggerProps extends ChildrenProp {
+export interface DialogTriggerProps extends BaseProps, ChildrenProp {
   asChild?: boolean;
-  className?: string;
+  'data-refast-id'?: string;
 }
 
 export function DialogTrigger({
+  id,
   asChild = true,
   className,
   children,
+  'data-refast-id': dataRefastId,
+  ...props
 }: DialogTriggerProps) {
-  const childrenArray = React.Children.toArray(children);
-  const singleChild = childrenArray.length === 1 ? childrenArray[0] : null;
+  const singleChild = getSingleValidElement(children);
   const shouldUseAsChild = asChild && !!singleChild;
 
   return (
-    <DialogPrimitive.Trigger asChild={shouldUseAsChild} className={className}>
+    <DialogPrimitive.Trigger
+      asChild={shouldUseAsChild}
+      className={className}
+      {...(id !== undefined ? { id } : {})}
+      {...(dataRefastId !== undefined ? { 'data-refast-id': dataRefastId } : {})}
+      {...props}
+    >
       {shouldUseAsChild ? singleChild : children}
     </DialogPrimitive.Trigger>
   );
 }
 
-export interface DialogContentProps extends ChildrenProp {
-  className?: string;
+export interface DialogContentProps extends BaseProps, ChildrenProp {
   style?: React.CSSProperties;
   width?: string;
   height?: string;
   maxWidth?: string;
   maxHeight?: string;
+  'data-refast-id'?: string;
 }
 
 export function DialogContent({
+  id,
   className,
   style,
   width: contentWidth,
@@ -331,14 +419,27 @@ export function DialogContent({
   maxWidth: contentMaxWidth,
   maxHeight: contentMaxHeight,
   children,
+  'data-refast-id': dataRefastId,
+  ...props
 }: DialogContentProps) {
-  const { backdrop, isModal, width: contextWidth, height: contextHeight, maxWidth: contextMaxWidth, maxHeight: contextMaxHeight } = React.useContext(OverlayContext);
+  const {
+    backdrop,
+    isModal,
+    width: contextWidth,
+    height: contextHeight,
+    maxWidth: contextMaxWidth,
+    maxHeight: contextMaxHeight,
+    contentClassName,
+    contentStyle: contextStyle,
+  } = React.useContext(OverlayContext);
   const width = contentWidth ?? contextWidth;
   const height = contentHeight ?? contextHeight;
   const maxWidth = contentMaxWidth ?? contextMaxWidth;
   const maxHeight = contentMaxHeight ?? contextMaxHeight;
+  const mergedClassName = cn(contentClassName, className);
 
   const contentStyle = {
+    ...contextStyle,
     ...style,
     ...(width !== undefined && { width }),
     ...(height !== undefined && { height }),
@@ -358,9 +459,11 @@ export function DialogContent({
         />
       )}
       <DialogPrimitive.Content
+        id={id}
+        data-refast-id={dataRefastId}
         className={cn(
           'fixed left-[50%] top-[50%] z-50 w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4',
-          (className?.includes('flex') || height !== undefined) ? 'flex flex-col' : 'grid',
+          (mergedClassName?.includes('flex') || height !== undefined) ? 'flex flex-col' : 'grid',
           'border bg-background p-6 shadow-lg duration-200',
           'data-[state=open]:animate-in data-[state=closed]:animate-out',
           'data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
@@ -369,7 +472,7 @@ export function DialogContent({
           'data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%]',
           'sm:rounded-lg',
           !backdrop && 'shadow-2xl border-2',
-          className
+          mergedClassName
         )}
         style={contentStyle}
         onPointerDownOutside={(e) => {
@@ -382,6 +485,7 @@ export function DialogContent({
             e.preventDefault();
           }
         }}
+        {...props}
       >
         {children}
       </DialogPrimitive.Content>
@@ -389,84 +493,101 @@ export function DialogContent({
   );
 }
 
-export interface DialogHeaderProps extends ChildrenProp {
-  className?: string;
+export interface DialogHeaderProps extends BaseProps, ChildrenProp {
+  'data-refast-id'?: string;
 }
 
 export function DialogHeader({
+  id,
   className,
   children,
+  'data-refast-id': dataRefastId,
+  ...props
 }: DialogHeaderProps) {
   return (
-    <div className={cn('flex flex-col space-y-2 text-center sm:text-left', className)}>
+    <div id={id} data-refast-id={dataRefastId} className={cn('flex flex-col space-y-2 text-center sm:text-left', className)} {...props}>
       {children}
     </div>
   );
 }
 
-export interface DialogFooterProps extends ChildrenProp {
-  className?: string;
+export interface DialogFooterProps extends BaseProps, ChildrenProp {
+  'data-refast-id'?: string;
 }
 
 export function DialogFooter({
+  id,
   className,
   children,
+  'data-refast-id': dataRefastId,
+  ...props
 }: DialogFooterProps) {
   return (
-    <div className={cn('flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2', className)}>
+    <div id={id} data-refast-id={dataRefastId} className={cn('flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2', className)} {...props}>
       {children}
     </div>
   );
 }
 
-export interface DialogTitleProps extends ChildrenProp {
+export interface DialogTitleProps extends BaseProps, ChildrenProp {
   title?: string;
-  className?: string;
+  'data-refast-id'?: string;
 }
 
 export function DialogTitle({
+  id,
   title,
   className,
   children,
+  'data-refast-id': dataRefastId,
+  ...props
 }: DialogTitleProps) {
   return (
-    <DialogPrimitive.Title className={cn('text-lg font-semibold', className)}>
+    <DialogPrimitive.Title id={id} data-refast-id={dataRefastId} className={cn('text-lg font-semibold', className)} {...props}>
       {title || children}
     </DialogPrimitive.Title>
   );
 }
 
-export interface DialogDescriptionProps extends ChildrenProp {
+export interface DialogDescriptionProps extends BaseProps, ChildrenProp {
   description?: string;
-  className?: string;
+  'data-refast-id'?: string;
 }
 
 export function DialogDescription({
+  id,
   description,
   className,
   children,
+  'data-refast-id': dataRefastId,
+  ...props
 }: DialogDescriptionProps) {
   return (
-    <DialogPrimitive.Description className={cn('text-sm text-muted-foreground', className)}>
+    <DialogPrimitive.Description id={id} data-refast-id={dataRefastId} className={cn('text-sm text-muted-foreground', className)} {...props}>
       {description || children}
     </DialogPrimitive.Description>
   );
 }
 
-export interface DialogActionProps extends ChildrenProp {
+export interface DialogActionProps extends BaseProps, ChildrenProp {
   label?: string;
   onClick?: () => void;
-  className?: string;
+  'data-refast-id'?: string;
 }
 
 export function DialogAction({
+  id,
   label,
   onClick,
   className,
   children,
+  'data-refast-id': dataRefastId,
+  ...props
 }: DialogActionProps) {
   return (
     <DialogPrimitive.Close
+      id={id}
+      data-refast-id={dataRefastId}
       onClick={onClick}
       className={cn(
         'inline-flex h-10 items-center justify-center rounded-md px-4 py-2',
@@ -476,26 +597,32 @@ export function DialogAction({
         'disabled:pointer-events-none disabled:opacity-50',
         className
       )}
+      {...props}
     >
       {label || children}
     </DialogPrimitive.Close>
   );
 }
 
-export interface DialogCancelProps extends ChildrenProp {
+export interface DialogCancelProps extends BaseProps, ChildrenProp {
   label?: string;
   onClick?: () => void;
-  className?: string;
+  'data-refast-id'?: string;
 }
 
 export function DialogCancel({
+  id,
   label,
   onClick,
   className,
   children,
+  'data-refast-id': dataRefastId,
+  ...props
 }: DialogCancelProps) {
   return (
     <DialogPrimitive.Close
+      id={id}
+      data-refast-id={dataRefastId}
       onClick={onClick}
       className={cn(
         'inline-flex h-10 items-center justify-center rounded-md px-4 py-2',
@@ -506,6 +633,7 @@ export function DialogCancel({
         'mt-2 sm:mt-0',
         className
       )}
+      {...props}
     >
       {label || children}
     </DialogPrimitive.Close>
@@ -544,8 +672,9 @@ export function Sheet({
   height,
   maxWidth,
   maxHeight,
+  'data-refast-id': dataRefastId,
   ...props
-}: SheetProps) {
+}: SheetProps & { 'data-refast-id'?: string }) {
   const { open, handleOpenChange, wrapperRef } = useBoundOverlay({
     id,
     openProp,
@@ -554,13 +683,25 @@ export function Sheet({
   });
 
   const isModal = modal ?? backdrop;
+  const rootOpenProps = openProp === undefined ? { defaultOpen } : {};
 
   return (
-    <div id={id} ref={wrapperRef} style={{ display: 'contents', ...style }} className={className} {...props}>
-      <OverlayContext.Provider value={{ backdrop, isModal, width, height, maxWidth, maxHeight }}>
+    <div id={id} ref={wrapperRef} style={{ display: 'contents' }} data-refast-id={dataRefastId} {...props}>
+      <OverlayContext.Provider
+        value={{
+          backdrop,
+          isModal,
+          width,
+          height,
+          maxWidth,
+          maxHeight,
+          contentClassName: className,
+          contentStyle: style,
+        }}
+      >
         <SheetPrimitive.Root
           open={open}
-          defaultOpen={defaultOpen}
+          {...rootOpenProps}
           onOpenChange={handleOpenChange}
           modal={isModal}
         >
@@ -571,65 +712,91 @@ export function Sheet({
   );
 }
 
-export interface SheetTriggerProps extends ChildrenProp {
+export interface SheetTriggerProps extends BaseProps, ChildrenProp {
   asChild?: boolean;
-  className?: string;
+  'data-refast-id'?: string;
 }
 
 export function SheetTrigger({
+  id,
   asChild = false,
   className,
   children,
+  'data-refast-id': dataRefastId,
+  ...props
 }: SheetTriggerProps) {
-  const childrenArray = React.Children.toArray(children);
-  const singleChild = childrenArray.length === 1 ? childrenArray[0] : null;
-  
+  const singleChild = getSingleValidElement(children);
+
   // When asChild is false, Radix renders its own button element
   // When asChild is true, we need to ensure we have a proper element to clone into
   if (asChild && singleChild) {
     return (
-      <SheetPrimitive.Trigger asChild className={className}>
+      <SheetPrimitive.Trigger
+        asChild
+        className={className}
+        {...(id !== undefined ? { id } : {})}
+        {...(dataRefastId !== undefined ? { 'data-refast-id': dataRefastId } : {})}
+        {...props}
+      >
         {singleChild}
       </SheetPrimitive.Trigger>
     );
   }
-  
+
   // Render as a native button that contains the children
   return (
-    <SheetPrimitive.Trigger className={cn('inline-flex', className)}>
+    <SheetPrimitive.Trigger
+      id={id}
+      data-refast-id={dataRefastId}
+      className={cn('inline-flex', className)}
+      {...props}
+    >
       {children}
     </SheetPrimitive.Trigger>
   );
 }
 
-export interface SheetCloseProps extends ChildrenProp {
+export interface SheetCloseProps extends BaseProps, ChildrenProp {
   asChild?: boolean;
-  className?: string;
+  'data-refast-id'?: string;
 }
 
 export function SheetClose({
+  id,
   asChild = true,
   className,
   children,
+  'data-refast-id': dataRefastId,
+  ...props
 }: SheetCloseProps) {
+  const singleChild = getSingleValidElement(children);
+  const shouldUseAsChild = asChild && !!singleChild;
+
   return (
-    <SheetPrimitive.Close asChild={asChild} className={className}>
-      {children}
+    <SheetPrimitive.Close
+      asChild={shouldUseAsChild}
+      className={className}
+      {...(id !== undefined ? { id } : {})}
+      {...(dataRefastId !== undefined ? { 'data-refast-id': dataRefastId } : {})}
+      {...props}
+    >
+      {shouldUseAsChild ? singleChild : children}
     </SheetPrimitive.Close>
   );
 }
 
-export interface SheetContentProps extends ChildrenProp {
+export interface SheetContentProps extends BaseProps, ChildrenProp {
   side?: 'top' | 'right' | 'bottom' | 'left';
-  className?: string;
   style?: React.CSSProperties;
   width?: string;
   height?: string;
   maxWidth?: string;
   maxHeight?: string;
+  'data-refast-id'?: string;
 }
 
 export function SheetContent({
+  id,
   side = 'right',
   className,
   style,
@@ -638,14 +805,27 @@ export function SheetContent({
   maxWidth: contentMaxWidth,
   maxHeight: contentMaxHeight,
   children,
+  'data-refast-id': dataRefastId,
+  ...props
 }: SheetContentProps) {
-  const { backdrop, isModal, width: contextWidth, height: contextHeight, maxWidth: contextMaxWidth, maxHeight: contextMaxHeight } = React.useContext(OverlayContext);
+  const {
+    backdrop,
+    isModal,
+    width: contextWidth,
+    height: contextHeight,
+    maxWidth: contextMaxWidth,
+    maxHeight: contextMaxHeight,
+    contentClassName,
+    contentStyle: contextStyle,
+  } = React.useContext(OverlayContext);
   const width = contentWidth ?? contextWidth;
   const height = contentHeight ?? contextHeight;
   const maxWidth = contentMaxWidth ?? contextMaxWidth;
   const maxHeight = contentMaxHeight ?? contextMaxHeight;
+  const mergedClassName = cn(contentClassName, className);
 
   const contentStyle = {
+    ...contextStyle,
     ...style,
     ...(width !== undefined && { width }),
     ...(height !== undefined && { height }),
@@ -672,14 +852,16 @@ export function SheetContent({
         />
       )}
       <SheetPrimitive.Content
+        id={id}
+        data-refast-id={dataRefastId}
         className={cn(
           'fixed z-50 gap-4 bg-background p-6 shadow-lg transition ease-in-out',
           'data-[state=open]:animate-in data-[state=closed]:animate-out',
           'data-[state=closed]:duration-300 data-[state=open]:duration-500',
-          className?.includes('grid') ? 'grid' : 'flex flex-col',
+          mergedClassName?.includes('grid') ? 'grid' : 'flex flex-col',
           sideClasses[side],
           !backdrop && 'shadow-2xl border-2',
-          className
+          mergedClassName
         )}
         style={contentStyle}
         onPointerDownOutside={(e) => {
@@ -692,6 +874,7 @@ export function SheetContent({
             e.preventDefault();
           }
         }}
+        {...props}
       >
         {children}
         <SheetPrimitive.Close
@@ -723,65 +906,77 @@ export function SheetContent({
   );
 }
 
-export interface SheetHeaderProps extends ChildrenProp {
-  className?: string;
+export interface SheetHeaderProps extends BaseProps, ChildrenProp {
+  'data-refast-id'?: string;
 }
 
 export function SheetHeader({
+  id,
   className,
   children,
+  'data-refast-id': dataRefastId,
+  ...props
 }: SheetHeaderProps) {
   return (
-    <div className={cn('flex flex-col space-y-2 text-center sm:text-left', className)}>
+    <div id={id} data-refast-id={dataRefastId} className={cn('flex flex-col space-y-2 text-center sm:text-left', className)} {...props}>
       {children}
     </div>
   );
 }
 
-export interface SheetFooterProps extends ChildrenProp {
-  className?: string;
+export interface SheetFooterProps extends BaseProps, ChildrenProp {
+  'data-refast-id'?: string;
 }
 
 export function SheetFooter({
+  id,
   className,
   children,
+  'data-refast-id': dataRefastId,
+  ...props
 }: SheetFooterProps) {
   return (
-    <div className={cn('flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2', className)}>
+    <div id={id} data-refast-id={dataRefastId} className={cn('flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2', className)} {...props}>
       {children}
     </div>
   );
 }
 
-export interface SheetTitleProps extends ChildrenProp {
+export interface SheetTitleProps extends BaseProps, ChildrenProp {
   title?: string;
-  className?: string;
+  'data-refast-id'?: string;
 }
 
 export function SheetTitle({
+  id,
   title,
   className,
   children,
+  'data-refast-id': dataRefastId,
+  ...props
 }: SheetTitleProps) {
   return (
-    <SheetPrimitive.Title className={cn('text-lg font-semibold text-foreground', className)}>
+    <SheetPrimitive.Title id={id} data-refast-id={dataRefastId} className={cn('text-lg font-semibold text-foreground', className)} {...props}>
       {title || children}
     </SheetPrimitive.Title>
   );
 }
 
-export interface SheetDescriptionProps extends ChildrenProp {
+export interface SheetDescriptionProps extends BaseProps, ChildrenProp {
   description?: string;
-  className?: string;
+  'data-refast-id'?: string;
 }
 
 export function SheetDescription({
+  id,
   description,
   className,
   children,
+  'data-refast-id': dataRefastId,
+  ...props
 }: SheetDescriptionProps) {
   return (
-    <SheetPrimitive.Description className={cn('text-sm text-muted-foreground', className)}>
+    <SheetPrimitive.Description id={id} data-refast-id={dataRefastId} className={cn('text-sm text-muted-foreground', className)} {...props}>
       {description || children}
     </SheetPrimitive.Description>
   );
@@ -813,7 +1008,7 @@ export function Drawer({
   onOpenChange,
   title,
   description,
-  shouldScaleBackground = true,
+  shouldScaleBackground: _shouldScaleBackground = true,
   className,
   style,
   children,
@@ -823,8 +1018,9 @@ export function Drawer({
   height,
   maxWidth,
   maxHeight,
+  'data-refast-id': dataRefastId,
   ...props
-}: DrawerProps) {
+}: DrawerProps & { 'data-refast-id'?: string }) {
   const { open, handleOpenChange, wrapperRef } = useBoundOverlay({
     id,
     openProp,
@@ -842,16 +1038,24 @@ export function Drawer({
     ...(maxHeight !== undefined ? { maxHeight } : (height !== undefined && { maxHeight: 'none' })),
   };
 
+  const isCompositional = hasCompositionalChildren(
+    children,
+    new Set([DrawerContent, DrawerTrigger]),
+    new Set(['DrawerContent', 'DrawerTrigger'])
+  );
+
+  const rootOpenProps = openProp === undefined ? { defaultOpen } : {};
+
   const renderContent = () => {
-    if (children && React.Children.count(children) > 0) {
+    if (isCompositional) {
       return (
-        <DialogPrimitive.Root open={open} onOpenChange={handleOpenChange} modal={isModal}>
+        <DialogPrimitive.Root open={open} {...rootOpenProps} onOpenChange={handleOpenChange} modal={isModal}>
           {children}
         </DialogPrimitive.Root>
       );
     }
     return (
-      <DialogPrimitive.Root open={open} onOpenChange={handleOpenChange} modal={isModal}>
+      <DialogPrimitive.Root open={open} {...rootOpenProps} onOpenChange={handleOpenChange} modal={isModal}>
         {/* Removed trigger usage as it is deprecated */}
         <DialogPrimitive.Portal>
           {backdrop && (
@@ -906,8 +1110,19 @@ export function Drawer({
   };
 
   return (
-    <div id={id} ref={wrapperRef} style={{ display: 'contents' }}>
-      <OverlayContext.Provider value={{ backdrop, isModal, width, height, maxWidth, maxHeight }}>
+    <div id={id} ref={wrapperRef} style={{ display: 'contents' }} data-refast-id={dataRefastId}>
+      <OverlayContext.Provider
+        value={{
+          backdrop,
+          isModal,
+          width,
+          height,
+          maxWidth,
+          maxHeight,
+          contentClassName: isCompositional ? className : undefined,
+          contentStyle: isCompositional ? style : undefined,
+        }}
+      >
         {renderContent()}
       </OverlayContext.Provider>
     </div>
@@ -918,37 +1133,46 @@ export function Drawer({
 // Drawer (Compositional API)
 // ============================================================================
 
-export interface DrawerTriggerProps extends ChildrenProp {
+export interface DrawerTriggerProps extends BaseProps, ChildrenProp {
   asChild?: boolean;
-  className?: string;
+  'data-refast-id'?: string;
 }
 
 export function DrawerTrigger({
+  id,
   asChild = true,
   className,
   children,
+  'data-refast-id': dataRefastId,
+  ...props
 }: DrawerTriggerProps) {
-  const childrenArray = React.Children.toArray(children);
-  const singleChild = childrenArray.length === 1 ? childrenArray[0] : null;
+  const singleChild = getSingleValidElement(children);
   const shouldUseAsChild = asChild && !!singleChild;
 
   return (
-    <DialogPrimitive.Trigger asChild={shouldUseAsChild} className={className}>
+    <DialogPrimitive.Trigger
+      asChild={shouldUseAsChild}
+      className={className}
+      {...(id !== undefined ? { id } : {})}
+      {...(dataRefastId !== undefined ? { 'data-refast-id': dataRefastId } : {})}
+      {...props}
+    >
       {shouldUseAsChild ? singleChild : children}
     </DialogPrimitive.Trigger>
   );
 }
 
-export interface DrawerContentProps extends ChildrenProp {
-  className?: string;
+export interface DrawerContentProps extends BaseProps, ChildrenProp {
   style?: React.CSSProperties;
   width?: string;
   height?: string;
   maxWidth?: string;
   maxHeight?: string;
+  'data-refast-id'?: string;
 }
 
 export function DrawerContent({
+  id,
   className,
   style,
   width: contentWidth,
@@ -956,14 +1180,27 @@ export function DrawerContent({
   maxWidth: contentMaxWidth,
   maxHeight: contentMaxHeight,
   children,
+  'data-refast-id': dataRefastId,
+  ...props
 }: DrawerContentProps) {
-  const { backdrop, isModal, width: contextWidth, height: contextHeight, maxWidth: contextMaxWidth, maxHeight: contextMaxHeight } = React.useContext(OverlayContext);
+  const {
+    backdrop,
+    isModal,
+    width: contextWidth,
+    height: contextHeight,
+    maxWidth: contextMaxWidth,
+    maxHeight: contextMaxHeight,
+    contentClassName,
+    contentStyle: contextStyle,
+  } = React.useContext(OverlayContext);
   const width = contentWidth ?? contextWidth;
   const height = contentHeight ?? contextHeight;
   const maxWidth = contentMaxWidth ?? contextMaxWidth;
   const maxHeight = contentMaxHeight ?? contextMaxHeight;
+  const mergedClassName = cn(contentClassName, className);
 
   const contentStyle = {
+    ...contextStyle,
     ...style,
     ...(width !== undefined && { width }),
     ...(height !== undefined && { height }),
@@ -983,13 +1220,15 @@ export function DrawerContent({
         />
       )}
       <DialogPrimitive.Content
+        id={id}
+        data-refast-id={dataRefastId}
         className={cn(
           'fixed inset-x-0 bottom-0 z-50 mt-24 rounded-t-[10px] border bg-background',
-          className?.includes('grid') ? 'grid' : 'flex h-auto flex-col',
+          mergedClassName?.includes('grid') ? 'grid' : 'flex h-auto flex-col',
           'data-[state=open]:animate-in data-[state=closed]:animate-out',
           'data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom',
           !backdrop && 'shadow-2xl border-2',
-          className
+          mergedClassName
         )}
         style={contentStyle}
         onPointerDownOutside={(e) => {
@@ -1002,6 +1241,7 @@ export function DrawerContent({
             e.preventDefault();
           }
         }}
+        {...props}
       >
         <div className="mx-auto mt-4 h-2 w-[100px] rounded-full bg-muted" />
         <div className="p-4">{children}</div>
@@ -1010,60 +1250,65 @@ export function DrawerContent({
   );
 }
 
-export interface DrawerHeaderProps extends ChildrenProp {
-  className?: string;
+export interface DrawerHeaderProps extends BaseProps, ChildrenProp {
+  'data-refast-id'?: string;
 }
 
-export function DrawerHeader({ className, children }: DrawerHeaderProps) {
-  return <div className={cn('flex flex-col space-y-2 text-center sm:text-left', className)}>{children}</div>;
+export function DrawerHeader({ id, className, children, 'data-refast-id': dataRefastId, ...props }: DrawerHeaderProps) {
+  return <div id={id} data-refast-id={dataRefastId} className={cn('flex flex-col space-y-2 text-center sm:text-left', className)} {...props}>{children}</div>;
 }
 
-export interface DrawerFooterProps extends ChildrenProp {
-  className?: string;
+export interface DrawerFooterProps extends BaseProps, ChildrenProp {
+  'data-refast-id'?: string;
 }
 
-export function DrawerFooter({ className, children }: DrawerFooterProps) {
-  return <div className={cn('flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2', className)}>{children}</div>;
+export function DrawerFooter({ id, className, children, 'data-refast-id': dataRefastId, ...props }: DrawerFooterProps) {
+  return <div id={id} data-refast-id={dataRefastId} className={cn('flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2', className)} {...props}>{children}</div>;
 }
 
-export interface DrawerTitleProps extends ChildrenProp {
+export interface DrawerTitleProps extends BaseProps, ChildrenProp {
   title?: string;
-  className?: string;
+  'data-refast-id'?: string;
 }
 
-export function DrawerTitle({ title, className, children }: DrawerTitleProps) {
+export function DrawerTitle({ id, title, className, children, 'data-refast-id': dataRefastId, ...props }: DrawerTitleProps) {
   return (
-    <DialogPrimitive.Title className={cn('text-lg font-semibold text-foreground', className)}>
+    <DialogPrimitive.Title id={id} data-refast-id={dataRefastId} className={cn('text-lg font-semibold text-foreground', className)} {...props}>
       {title || children}
     </DialogPrimitive.Title>
   );
 }
 
-export interface DrawerDescriptionProps extends ChildrenProp {
+export interface DrawerDescriptionProps extends BaseProps, ChildrenProp {
   description?: string;
-  className?: string;
+  'data-refast-id'?: string;
 }
 
-export function DrawerDescription({ description, className, children }: DrawerDescriptionProps) {
+export function DrawerDescription({ id, description, className, children, 'data-refast-id': dataRefastId, ...props }: DrawerDescriptionProps) {
   return (
-    <DialogPrimitive.Description className={cn('text-sm text-muted-foreground', className)}>
+    <DialogPrimitive.Description id={id} data-refast-id={dataRefastId} className={cn('text-sm text-muted-foreground', className)} {...props}>
       {description || children}
     </DialogPrimitive.Description>
   );
 }
 
-export interface DrawerCloseProps extends ChildrenProp {
+export interface DrawerCloseProps extends BaseProps, ChildrenProp {
   asChild?: boolean;
-  className?: string;
+  'data-refast-id'?: string;
 }
 
-export function DrawerClose({ asChild = true, className, children }: DrawerCloseProps) {
-  const childrenArray = React.Children.toArray(children);
-  const singleChild = childrenArray.length === 1 ? childrenArray[0] : null;
+export function DrawerClose({ id, asChild = true, className, children, 'data-refast-id': dataRefastId, ...props }: DrawerCloseProps) {
+  const singleChild = getSingleValidElement(children);
   const shouldUseAsChild = asChild && !!singleChild;
 
   return (
-    <DialogPrimitive.Close asChild={shouldUseAsChild} className={className}>
+    <DialogPrimitive.Close
+      asChild={shouldUseAsChild}
+      className={className}
+      {...(id !== undefined ? { id } : {})}
+      {...(dataRefastId !== undefined ? { 'data-refast-id': dataRefastId } : {})}
+      {...props}
+    >
       {shouldUseAsChild ? singleChild : children}
     </DialogPrimitive.Close>
   );
@@ -1097,11 +1342,14 @@ export function HoverCard({
   children,
   ...props
 }: HoverCardProps) {
+  const rootOpenProps = open === undefined ? { defaultOpen } : {};
+  const triggerElement = getSingleValidElement(trigger);
+
   const renderContent = () => {
     // Compositional API (when trigger is missing)
     if (!trigger && children && React.Children.count(children) > 0) {
       return (
-        <HoverCardPrimitive.Root open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange} openDelay={openDelay} closeDelay={closeDelay}>
+        <HoverCardPrimitive.Root open={open} {...rootOpenProps} onOpenChange={onOpenChange} openDelay={openDelay} closeDelay={closeDelay}>
           {children}
         </HoverCardPrimitive.Root>
       );
@@ -1109,9 +1357,9 @@ export function HoverCard({
 
     // High-level wrapper
     return (
-      <HoverCardPrimitive.Root open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange} openDelay={openDelay} closeDelay={closeDelay}>
-        <HoverCardPrimitive.Trigger asChild>
-          {trigger}
+      <HoverCardPrimitive.Root open={open} {...rootOpenProps} onOpenChange={onOpenChange} openDelay={openDelay} closeDelay={closeDelay}>
+        <HoverCardPrimitive.Trigger asChild={!!triggerElement}>
+          {triggerElement ?? trigger}
         </HoverCardPrimitive.Trigger>
         <HoverCardPrimitive.Content
           side={side}
@@ -1165,8 +1413,9 @@ export function Popover({
   className,
   style,
   children,
+  'data-refast-id': dataRefastId,
   ...props
-}: PopoverProps) {
+}: PopoverProps & { 'data-refast-id'?: string }) {
   const { open, handleOpenChange, wrapperRef } = useBoundOverlay({
     id,
     openProp,
@@ -1174,11 +1423,14 @@ export function Popover({
     onOpenChange,
   });
 
+  const rootOpenProps = openProp === undefined ? { defaultOpen } : {};
+  const triggerElement = getSingleValidElement(trigger);
+
   const renderContent = () => {
     // Compositional API usage (when trigger is not provided prop)
     if (!trigger && children && React.Children.count(children) > 0) {
       return (
-        <PopoverPrimitive.Root open={open} defaultOpen={defaultOpen} onOpenChange={handleOpenChange}>
+        <PopoverPrimitive.Root open={open} {...rootOpenProps} onOpenChange={handleOpenChange}>
           {children}
         </PopoverPrimitive.Root>
       );
@@ -1186,9 +1438,9 @@ export function Popover({
 
     // High-level wrapper
     return (
-      <PopoverPrimitive.Root open={open} defaultOpen={defaultOpen} onOpenChange={handleOpenChange}>
-        <PopoverPrimitive.Trigger asChild>
-          {trigger}
+      <PopoverPrimitive.Root open={open} {...rootOpenProps} onOpenChange={handleOpenChange}>
+        <PopoverPrimitive.Trigger asChild={!!triggerElement}>
+          {triggerElement ?? trigger}
         </PopoverPrimitive.Trigger>
         <PopoverPrimitive.Portal>
           <PopoverPrimitive.Content
@@ -1216,7 +1468,7 @@ export function Popover({
   };
 
   return (
-    <div id={id} ref={wrapperRef} style={{ display: 'contents' }}>
+    <div id={id} ref={wrapperRef} style={{ display: 'contents' }} data-refast-id={dataRefastId}>
       <OverlayContext.Provider value={{ side, align }}>
         {renderContent()}
       </OverlayContext.Provider>
@@ -1228,22 +1480,30 @@ export function Popover({
 // HoverCard Compositional API
 // ============================================================================
 
-export interface HoverCardTriggerProps extends ChildrenProp {
+export interface HoverCardTriggerProps extends BaseProps, ChildrenProp {
   asChild?: boolean;
-  className?: string;
+  'data-refast-id'?: string;
 }
 
 export function HoverCardTrigger({
+  id,
   asChild = true,
   className,
   children,
+  'data-refast-id': dataRefastId,
+  ...props
 }: HoverCardTriggerProps) {
-  const childrenArray = React.Children.toArray(children);
-  const singleChild = childrenArray.length === 1 ? childrenArray[0] : null;
+  const singleChild = getSingleValidElement(children);
   const shouldUseAsChild = asChild && !!singleChild;
 
   return (
-    <HoverCardPrimitive.Trigger asChild={shouldUseAsChild} className={className}>
+    <HoverCardPrimitive.Trigger
+      asChild={shouldUseAsChild}
+      className={className}
+      {...(id !== undefined ? { id } : {})}
+      {...(dataRefastId !== undefined ? { 'data-refast-id': dataRefastId } : {})}
+      {...props}
+    >
       {shouldUseAsChild ? singleChild : children}
     </HoverCardPrimitive.Trigger>
   );
@@ -1254,6 +1514,7 @@ export interface HoverCardContentProps extends BaseProps, ChildrenProp {
   side?: 'top' | 'right' | 'bottom' | 'left';
   align?: 'start' | 'center' | 'end';
   sideOffset?: number;
+  'data-refast-id'?: string;
 }
 
 export function HoverCardContent({
@@ -1264,6 +1525,7 @@ export function HoverCardContent({
   align: alignProp,
   sideOffset: sideOffsetProp,
   children,
+  'data-refast-id': dataRefastId,
   ...props
 }: HoverCardContentProps) {
   const context = React.useContext(OverlayContext);
@@ -1274,6 +1536,7 @@ export function HoverCardContent({
   return (
     <HoverCardPrimitive.Content
       id={id}
+      data-refast-id={dataRefastId}
       side={side}
       align={align}
       sideOffset={sideOffset}
@@ -1298,22 +1561,30 @@ export function HoverCardContent({
 // Popover Compositional API
 // ============================================================================
 
-export interface PopoverTriggerProps extends ChildrenProp {
+export interface PopoverTriggerProps extends BaseProps, ChildrenProp {
   asChild?: boolean;
-  className?: string;
+  'data-refast-id'?: string;
 }
 
 export function PopoverTrigger({
+  id,
   asChild = true,
   className,
   children,
+  'data-refast-id': dataRefastId,
+  ...props
 }: PopoverTriggerProps) {
-  const childrenArray = React.Children.toArray(children);
-  const singleChild = childrenArray.length === 1 ? childrenArray[0] : null;
+  const singleChild = getSingleValidElement(children);
   const shouldUseAsChild = asChild && !!singleChild;
 
   return (
-    <PopoverPrimitive.Trigger asChild={shouldUseAsChild} className={className}>
+    <PopoverPrimitive.Trigger
+      asChild={shouldUseAsChild}
+      className={className}
+      {...(id !== undefined ? { id } : {})}
+      {...(dataRefastId !== undefined ? { 'data-refast-id': dataRefastId } : {})}
+      {...props}
+    >
       {shouldUseAsChild ? singleChild : children}
     </PopoverPrimitive.Trigger>
   );
@@ -1324,6 +1595,7 @@ export interface PopoverContentProps extends BaseProps, ChildrenProp {
   side?: 'top' | 'right' | 'bottom' | 'left';
   align?: 'start' | 'center' | 'end';
   sideOffset?: number;
+  'data-refast-id'?: string;
 }
 
 export function PopoverContent({
@@ -1334,6 +1606,7 @@ export function PopoverContent({
   align: alignProp,
   sideOffset: sideOffsetProp,
   children,
+  'data-refast-id': dataRefastId,
   ...props
 }: PopoverContentProps) {
   const context = React.useContext(OverlayContext);
@@ -1345,6 +1618,7 @@ export function PopoverContent({
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Content
         id={id}
+        data-refast-id={dataRefastId}
         side={side}
         align={align}
         sideOffset={sideOffset}
@@ -1387,7 +1661,7 @@ export function DropdownMenu({
   return (
     <DropdownMenuPrimitive.Root
       open={open ?? undefined}
-      defaultOpen={defaultOpen}
+      {...(open === undefined ? { defaultOpen } : {})}
       onOpenChange={onOpenChange}
     >
       {children}
@@ -1397,27 +1671,41 @@ export function DropdownMenu({
 
 export interface DropdownMenuTriggerProps extends BaseProps, ChildrenProp {
   asChild?: boolean;
+  'data-refast-id'?: string;
 }
 
 export function DropdownMenuTrigger({
+  id,
   asChild = false,
   className,
   children,
+  'data-refast-id': dataRefastId,
+  ...props
 }: DropdownMenuTriggerProps) {
-  const childrenArray = React.Children.toArray(children);
-  const singleChild = childrenArray.length === 1 ? childrenArray[0] : null;
+  const singleChild = getSingleValidElement(children);
 
   // When asChild is false, Radix renders its own button element
   if (asChild && singleChild) {
     return (
-      <DropdownMenuPrimitive.Trigger asChild className={className}>
+      <DropdownMenuPrimitive.Trigger
+        asChild
+        className={className}
+        {...(id !== undefined ? { id } : {})}
+        {...(dataRefastId !== undefined ? { 'data-refast-id': dataRefastId } : {})}
+        {...props}
+      >
         {singleChild}
       </DropdownMenuPrimitive.Trigger>
     );
   }
-  
+
   return (
-    <DropdownMenuPrimitive.Trigger className={cn('inline-flex', className)}>
+    <DropdownMenuPrimitive.Trigger
+      id={id}
+      data-refast-id={dataRefastId}
+      className={cn('inline-flex', className)}
+      {...props}
+    >
       {children}
     </DropdownMenuPrimitive.Trigger>
   );
@@ -1721,30 +2009,38 @@ export function ContextMenu({
   );
 }
 
-export interface ContextMenuTriggerProps extends ChildrenProp {
+export interface ContextMenuTriggerProps extends BaseProps, ChildrenProp {
   asChild?: boolean;
-  className?: string;
+  'data-refast-id'?: string;
 }
 
 export function ContextMenuTrigger({
+  id,
   asChild = false,
   className,
   children,
+  'data-refast-id': dataRefastId,
+  ...props
 }: ContextMenuTriggerProps) {
-  const childrenArray = React.Children.toArray(children);
-  const singleChild = childrenArray.length === 1 ? childrenArray[0] : null;
+  const singleChild = getSingleValidElement(children);
 
   // Context menu trigger usually wraps a larger area for right-click
   if (asChild && singleChild) {
     return (
-      <ContextMenuPrimitive.Trigger asChild className={className}>
+      <ContextMenuPrimitive.Trigger
+        asChild
+        className={className}
+        {...(id !== undefined ? { id } : {})}
+        {...(dataRefastId !== undefined ? { 'data-refast-id': dataRefastId } : {})}
+        {...props}
+      >
         {singleChild}
       </ContextMenuPrimitive.Trigger>
     );
   }
-  
+
   return (
-    <ContextMenuPrimitive.Trigger className={className}>
+    <ContextMenuPrimitive.Trigger id={id} data-refast-id={dataRefastId} className={className} {...props}>
       {children}
     </ContextMenuPrimitive.Trigger>
   );

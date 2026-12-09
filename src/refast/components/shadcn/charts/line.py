@@ -2,12 +2,12 @@
 
 from typing import Any, Literal
 
-from refast.components.base import ChildrenType, Component
-from refast.components.shadcn.charts.base import SeriesMixin
+from refast.components.base import ChildrenType
+from refast.components.shadcn.charts.base import ChartComponent, SeriesMixin
 from refast.context import Callback
 
 
-class LineChart(Component):
+class LineChart(ChartComponent):
     """
     Line chart component.
 
@@ -46,11 +46,18 @@ class LineChart(Component):
         on_mouse_move: Callback | None = None,
         children: ChildrenType = None,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.data = data
         self.margin = margin or {"top": 10, "right": 10, "left": 10, "bottom": 0}
         self.layout = layout
@@ -64,29 +71,23 @@ class LineChart(Component):
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": {
+        return self._render_chart(
+            {
                 "data": self.data,
                 "margin": self.margin,
                 "layout": self.layout,
                 "syncId": self.sync_id,
                 "syncMethod": self.sync_method,
-                "on_click": self.on_click.serialize() if self.on_click else None,
-                "on_mouse_enter": (
-                    self.on_mouse_enter.serialize() if self.on_mouse_enter else None
-                ),
-                "on_mouse_leave": (
-                    self.on_mouse_leave.serialize() if self.on_mouse_leave else None
-                ),
-                "on_mouse_move": (self.on_mouse_move.serialize() if self.on_mouse_move else None),
+                "on_click": self.on_click,
+                "on_mouse_enter": self.on_mouse_enter,
+                "on_mouse_leave": self.on_mouse_leave,
+                "on_mouse_move": self.on_mouse_move,
             },
-            "children": self._render_children(),
-        }
+            include_children=True,
+        )
 
 
-class Line(SeriesMixin, Component):
+class Line(SeriesMixin, ChartComponent):
     """
     Line component for LineChart.
 
@@ -144,11 +145,18 @@ class Line(SeriesMixin, Component):
         animation_easing: str = "ease",
         hide: bool = False,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.data_key = data_key
         self.label = label
         self.color = color
@@ -172,10 +180,8 @@ class Line(SeriesMixin, Component):
         self.hide = hide
 
     def render(self) -> dict[str, Any]:
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": {
+        return self._render_chart(
+            {
                 "data_key": self.data_key,
                 "type": self.type,
                 "stroke": self.stroke,
@@ -195,6 +201,6 @@ class Line(SeriesMixin, Component):
                 "animation_duration": self.animation_duration,
                 "animationEasing": self.animation_easing,
                 "hide": self.hide,
-                **self.extra_props,
             },
-        }
+            include_children=False,
+        )

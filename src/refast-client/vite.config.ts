@@ -122,7 +122,7 @@ const CHUNK_GROUPS: Record<string, string[]> = {
   //                   wins the first-match, but keep the marker here as a
   //                   safety net for non-refractor callers.
   markdown: [
-    'react-markdown', 'remark-gfm', 'rehype-raw', 'react-syntax-highlighter',
+    'react-markdown', 'remark-gfm', 'rehype-raw', 'rehype-sanitize', 'react-syntax-highlighter',
     'remark-rehype',
     'micromark', 'mdast-util', 'remark-parse', 'remark-stringify', 'unified', 'vfile',
     'parse-entities', 'parse5',
@@ -157,11 +157,6 @@ const CHUNK_GROUPS: Record<string, string[]> = {
   // eliminating ~1300 KB (≈330 KB gzip) from the initial download.
   cmdk: ['cmdk'],
   'day-picker': ['react-day-picker', 'date-fns'],
-
-  // ── Component group chunks (app code, not node_modules) ────────────────────
-  navigation: ['/shadcn/navigation'],
-  overlay: ['/shadcn/overlay'],
-  controls: ['/shadcn/controls'],
 };
 
 export default defineConfig(({ mode }) => {
@@ -175,8 +170,8 @@ export default defineConfig(({ mode }) => {
     plugins.push(compressionPlugin({ algorithm: 'brotliCompress', ext: '.br' }) as unknown as Plugin);
   }
 
-  // Bundle analysis — run with ANALYZE=true npm run build
-  if (process.env.ANALYZE === 'true' && visualizerPlugin) {
+  // Bundle analysis — run with `npm run build:analyze` or `ANALYZE=true vite build`
+  if ((mode === 'analyze' || process.env.ANALYZE === 'true') && visualizerPlugin) {
     plugins.push(
       visualizerPlugin({
         filename: 'dist/bundle-report.html',

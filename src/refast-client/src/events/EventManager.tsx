@@ -3,7 +3,45 @@ import { EventMessage, UpdateMessage, ComponentTree, ThemePayload } from '../typ
 import { persistentStateManager } from '../state/PersistentStateManager';
 import { refastJsHelper } from '../utils/refastJsHelper';
 import { refastBus } from '../utils/eventBus';
-import { createSingleActionExecutor } from '../utils/actionExecutor';
+import {
+  createSingleActionExecutor,
+  invokeSafeBoundMethod,
+  registerBoundMethods,
+  SAFE_NATIVE_DOM_METHODS,
+} from '../utils/actionExecutor';
+
+export { invokeSafeBoundMethod, registerBoundMethods, SAFE_NATIVE_DOM_METHODS as SAFE_DOM_METHODS };
+
+const MAX_OUTGOING_QUEUE_SIZE = 50;
+
+function isDebugEnabled(): boolean {
+  return typeof window !== 'undefined' && window.__REFAST_DEBUG__ === true;
+}
+
+// ---------------------------------------------------------------------------
+// CRIT-07: Hardened runtime theme stylesheet updates
+// ---------------------------------------------------------------------------
+
+const CSS_VAR_NAME_RE = /^--[a-zA-Z0-9-]+$/;
+const UNSAFE_CSS_VALUE_RE = /[{};<>]|\/\*|\*\/|url\s*\(|@import|expression\s*\(|[\u0000-\u001F\u007F]/i;
+
+/**
+ * Validate a CSS custom property key against `/^--[a-zA-Z0-9-]+$/`.
+ */
+export function isValidCssVarName(key: string): boolean {
+  return typeof key === 'string' && CSS_VAR_NAME_RE.test(key);
+}
+
+/**
+ * Validate a CSS declaration value against injection characters/tokens
+ * (`{`, `}`, `;`, `<`, `>`, `/*`, `*\/`, `url(`, `@import`, `expression(`, control chars).
+ */
+export function isValidCssValue(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 512) return false;
+  return !UNSAFE_CSS_VALUE_RE.test(trimmed);
+}
 
 /**
  * CSS variable names that may be set as inline styles by a previous
@@ -14,23 +52,16 @@ let _inlineStylesCleaned = false;
 /**
  * Apply a runtime theme update using stylesheet rules (not inline styles).
  *
- * We write both `:root { … }` (light) and `.dark { … }` (dark) blocks into
- * a single `<style data-refast-theme-runtime>` element appended at the end of
- * `<head>`.  Because it appears **after** the client CSS bundle and after the
- * server-rendered `<style data-refast-theme>` block, it wins in the cascade
- * for every variable it declares — while leaving un-declared variables to
- * fall through to the CSS bundle defaults.
- *
- * We also blank out the server-rendered `<style data-refast-theme>` so that
- * stale overrides from the initial theme don't bleed through.
+ * Validates all CSS custom property names and values against CSS injection,
+ * applies CSP nonce from `<meta name="csp-nonce">` when present, mirrors
+ * `--radius` into both `:root` and `.dark`, and honors `defaultMode`.
  */
-function applyThemeUpdate(theme: ThemePayload): void {
+export function applyThemeUpdate(theme: ThemePayload): void {
   const root = document.documentElement;
 
   // --- Housekeeping: remove any inline style overrides left from an
   //     earlier (incorrect) implementation that used root.style.setProperty.
   if (!_inlineStylesCleaned) {
-    // Remove every custom property that was set as an inline style
     const inlineStyle = root.style;
     const toRemove: string[] = [];
     for (let i = 0; i < inlineStyle.length; i++) {
@@ -57,12 +88,42 @@ function applyThemeUpdate(theme: ThemePayload): void {
     document.head.appendChild(sheet);
   }
 
-  const lightEntries = Object.entries(theme.light);
-  const darkEntries = Object.entries(theme.dark);
+  // Apply CSP nonce if server provided <meta name="csp-nonce" content="...">
+  const nonceMeta = document.querySelector('meta[name="csp-nonce"]');
+  const cspNonce = nonceMeta?.getAttribute('content');
+  if (cspNonce) {
+    sheet.setAttribute('nonce', cspNonce);
+  }
 
-  // Include radius in the light block (it's mode-independent)
+  const filterEntries = (record: Record<string, string> | undefined): [string, string][] => {
+    if (!record || typeof record !== 'object') return [];
+    const safe: [string, string][] = [];
+    for (const [k, v] of Object.entries(record)) {
+      if (!isValidCssVarName(k)) {
+        console.warn(`[Refast] Ignoring invalid theme CSS variable name: ${k}`);
+        continue;
+      }
+      if (!isValidCssValue(v)) {
+        console.warn(`[Refast] Ignoring unsafe theme CSS value for ${k}`);
+        continue;
+      }
+      safe.push([k, v.trim()]);
+    }
+    return safe;
+  };
+
+  const lightEntries = filterEntries(theme.light);
+  const darkEntries = filterEntries(theme.dark);
+
+  // Include validated --radius in BOTH :root and .dark blocks
   if (theme.radius) {
-    lightEntries.push(['--radius', theme.radius]);
+    if (isValidCssValue(theme.radius)) {
+      const safeRadius = theme.radius.trim();
+      lightEntries.push(['--radius', safeRadius]);
+      darkEntries.push(['--radius', safeRadius]);
+    } else {
+      console.warn('[Refast] Ignoring unsafe theme radius value');
+    }
   }
 
   const lightLines = lightEntries.map(([k, v]) => `  ${k}: ${v};`).join('\n');
@@ -74,16 +135,49 @@ function applyThemeUpdate(theme: ThemePayload): void {
 
   sheet.textContent = css;
 
-  // --- Font family (applied via body.style since it's not a CSS variable)
+  // --- Font family (validated before applying to body.style)
   if (theme.fontFamily) {
-    document.body.style.fontFamily = theme.fontFamily;
+    if (isValidCssValue(theme.fontFamily)) {
+      document.body.style.fontFamily = theme.fontFamily.trim();
+    } else {
+      console.warn('[Refast] Ignoring unsafe theme fontFamily value');
+    }
   } else {
     document.body.style.removeProperty('font-family');
   }
+
+  // --- Honor defaultMode if provided
+  if (theme.defaultMode === 'dark') {
+    root.classList.add('dark');
+    root.classList.remove('light');
+  } else if (theme.defaultMode === 'light') {
+    root.classList.remove('dark');
+    root.classList.add('light');
+  } else if (theme.defaultMode === 'system') {
+    const prefersDark =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches;
+    if (prefersDark) {
+      root.classList.add('dark');
+      root.classList.remove('light');
+    } else {
+      root.classList.remove('dark');
+      root.classList.add('light');
+    }
+  }
 }
 
+// ---------------------------------------------------------------------------
+// EventManager Context & Provider
+// ---------------------------------------------------------------------------
+
 interface EventManagerContextValue {
-  invokeCallback: (callbackId: string, data: Record<string, unknown>, eventData?: Record<string, unknown>) => void;
+  invokeCallback: (
+    callbackId: string,
+    data: Record<string, unknown>,
+    eventData?: Record<string, unknown>
+  ) => void;
   emitEvent: (eventType: string, data: unknown) => void;
   subscribe: (channel: string) => void;
   unsubscribe: (channel: string) => void;
@@ -96,7 +190,7 @@ interface EventManagerContextValue {
    */
   registerMessageHandler: (
     type: UpdateMessage['type'],
-    handler: (msg: UpdateMessage) => void,
+    handler: (msg: UpdateMessage) => void
   ) => () => void;
   websocket: WebSocket | null;
 }
@@ -106,6 +200,11 @@ const EventManagerContext = createContext<EventManagerContextValue | null>(null)
 interface EventManagerProviderProps {
   children: React.ReactNode;
   websocket: WebSocket | null;
+  /**
+   * Optional pre-parsed message subscription from `useWebSocket` to avoid
+   * duplicate `JSON.parse` calls per incoming frame.
+   */
+  subscribeMessage?: (handler: (msg: unknown) => void) => () => void;
   onComponentUpdate?: (id: string, component: ComponentTree | null, operation?: string) => void;
 }
 
@@ -115,16 +214,63 @@ interface EventManagerProviderProps {
 export function EventManagerProvider({
   children,
   websocket,
+  subscribeMessage,
   onComponentUpdate: _onComponentUpdate,
 }: EventManagerProviderProps): React.ReactElement<any> {
   const updateHandlers = useRef<Set<(message: UpdateMessage) => void>>(new Set());
   const websocketRef = useRef<WebSocket | null>(websocket);
   const messageHandlerRegistry = useRef<Map<string, Set<(msg: UpdateMessage) => void>>>(new Map());
+  const outgoingQueueRef = useRef<string[]>([]);
 
-  // Keep websocket ref updated
+  const flushOutgoingQueue = useCallback((ws: WebSocket) => {
+    if (outgoingQueueRef.current.length === 0) return;
+    const queued = outgoingQueueRef.current.splice(0, outgoingQueueRef.current.length);
+    for (let i = 0; i < queued.length; i++) {
+      if (ws.readyState !== WebSocket.OPEN) {
+        outgoingQueueRef.current.unshift(...queued.slice(i));
+        break;
+      }
+      try {
+        ws.send(queued[i]);
+      } catch (error) {
+        console.error('[Refast] Failed to flush queued EventManager message:', error);
+      }
+    }
+  }, []);
+
+  const sendOrQueue = useCallback((payload: unknown): void => {
+    const serialized = JSON.stringify(payload);
+    const ws = websocketRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(serialized);
+      return;
+    }
+
+    // Queue up to MAX_OUTGOING_QUEUE_SIZE messages during brief reconnects
+    if (outgoingQueueRef.current.length >= MAX_OUTGOING_QUEUE_SIZE) {
+      outgoingQueueRef.current.shift();
+    }
+    outgoingQueueRef.current.push(serialized);
+  }, []);
+
+  // Keep websocket ref updated and flush queued messages when socket opens
   useEffect(() => {
     websocketRef.current = websocket;
-  }, [websocket]);
+    if (!websocket) return;
+
+    if (websocket.readyState === WebSocket.OPEN) {
+      flushOutgoingQueue(websocket);
+      return;
+    }
+
+    const handleOpen = () => {
+      flushOutgoingQueue(websocket);
+    };
+    websocket.addEventListener('open', handleOpen, { once: true });
+    return () => {
+      websocket.removeEventListener('open', handleOpen);
+    };
+  }, [websocket, flushOutgoingQueue]);
 
   // Stable handler registration — operates on a ref so it never causes re-renders.
   const registerMessageHandler = useCallback(
@@ -134,25 +280,44 @@ export function EventManagerProvider({
       registry.get(type)!.add(handler);
       return () => registry.get(type)?.delete(handler);
     },
-    [], // stable
+    []
   );
 
+  const invokeCallback = useCallback(
+    (callbackId: string, data: Record<string, unknown>, eventData?: Record<string, unknown>) => {
+      // Send bound args + props as 'data' (becomes **kwargs on the backend)
+      // Send DOM event data separately as 'eventData' (accessible via ctx.event_data)
+      const message: EventMessage = {
+        type: 'callback',
+        callbackId,
+        data,
+        ...(eventData && Object.keys(eventData).length > 0 ? { eventData } : {}),
+      };
+
+      sendOrQueue(message);
+    },
+    [sendOrQueue]
+  );
+
+  const invokeCallbackRef = useRef(invokeCallback);
+  useEffect(() => {
+    invokeCallbackRef.current = invokeCallback;
+  }, [invokeCallback]);
+
   // Register built-in message handlers.
-  // These cover the side-effecting message types that were previously
-  // hardcoded inside the WebSocket message loop.
   useEffect(() => {
     const unregister: (() => void)[] = [];
 
     unregister.push(
       registerMessageHandler('store_update', (msg) => {
         if (msg.updates) persistentStateManager.handleUpdates(msg.updates);
-      }),
+      })
     );
 
     unregister.push(
       registerMessageHandler('store_ready', () => {
         persistentStateManager.handleStoreReady();
-      }),
+      })
     );
 
     unregister.push(
@@ -165,81 +330,37 @@ export function EventManagerProvider({
         } catch (error) {
           console.error('[Refast] Error executing JavaScript from server:', error);
           console.error('[Refast] Code:', msg.code);
-          if (window.__REFAST_DEBUG__) {
+          if (isDebugEnabled()) {
             refastBus.emit('refast:debug-error', {
               type: 'Server JavaScript Execution Exception',
               message: error instanceof Error ? error.message : String(error),
               timestamp: Date.now(),
-              details: { code: msg.code, stack: error instanceof Error ? error.stack : undefined }
+              details: { code: msg.code, stack: error instanceof Error ? error.stack : undefined },
             });
           }
         }
-      }),
+      })
     );
 
     unregister.push(
       registerMessageHandler('bound_method_call', (msg) => {
         if (!msg.targetId || !msg.methodName) return;
-        try {
-          const element = document.getElementById(msg.targetId);
-          if (element) {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const method = (element as any)[msg.methodName];
-            if (typeof method === 'function') {
-              const positionalArgs = (Array.isArray(msg.args) ? msg.args : []) as unknown[];
-              const kwargs = msg.kwargs || {};
-              const hasKwargs = Object.keys(kwargs).length > 0;
-              const allArgs = hasKwargs ? [...positionalArgs, kwargs] : positionalArgs;
-              if (allArgs.length === 0) method.call(element);
-              else if (allArgs.length === 1) method.call(element, allArgs[0]);
-              else method.apply(element, allArgs);
-            } else {
-              console.warn(`[Refast] Method '${msg.methodName}' not found on element '${msg.targetId}'`);
-              if (window.__REFAST_DEBUG__) {
-                refastBus.emit('refast:debug-error', {
-                  type: 'Missing Bound Method',
-                  message: `Method '${msg.methodName}' not found on element with ID '${msg.targetId}'`,
-                  timestamp: Date.now(),
-                  details: { targetId: msg.targetId, methodName: msg.methodName }
-                });
-              }
-            }
-          } else {
-            console.warn(`[Refast] Element with id '${msg.targetId}' not found`);
-            if (window.__REFAST_DEBUG__) {
-              refastBus.emit('refast:debug-error', {
-                type: 'Missing Component ID',
-                message: `Element with ID '${msg.targetId}' not found in the DOM`,
-                timestamp: Date.now(),
-                details: { targetId: msg.targetId, methodName: msg.methodName }
-              });
-            }
-          }
-        } catch (error) {
-          console.error('[Refast] Error calling bound method:', error);
-          console.error('[Refast] Target:', msg.targetId, 'Method:', msg.methodName);
-          if (window.__REFAST_DEBUG__) {
-            refastBus.emit('refast:debug-error', {
-              type: 'Bound Method Exception',
-              message: error instanceof Error ? error.message : String(error),
-              timestamp: Date.now(),
-              details: { targetId: msg.targetId, methodName: msg.methodName, stack: error instanceof Error ? error.stack : undefined }
-            });
-          }
-        }
-      }),
+        const positionalArgs = (Array.isArray(msg.args) ? msg.args : []) as unknown[];
+        const kwargs = msg.kwargs || {};
+        invokeSafeBoundMethod(msg.targetId, msg.methodName, positionalArgs, kwargs);
+      })
     );
 
     unregister.push(
       registerMessageHandler('resync_store', () => {
         persistentStateManager.resyncStore();
-      }),
+      })
     );
 
     unregister.push(
       registerMessageHandler('theme_update', (msg) => {
         if (msg.theme) applyThemeUpdate(msg.theme);
-      }),
+      })
     );
 
     unregister.push(
@@ -255,21 +376,30 @@ export function EventManagerProvider({
         const onPermissionGrantedRef = msg.on_permission_granted;
         const onPermissionDeniedRef = msg.on_permission_denied;
 
-        if (!('Notification' in window)) {
-          console.warn('[Refast] Desktop notifications are not supported in this browser.');
-          if (onPermissionDeniedRef) {
-            const executor = createSingleActionExecutor(onPermissionDeniedRef, { invokeCallback });
-            executor({}, []);
-          }
-          return;
-        }
+        const currentInvokeCallback = (
+          callbackId: string,
+          data: Record<string, unknown>,
+          eventData?: Record<string, unknown>
+        ) => invokeCallbackRef.current(callbackId, data, eventData);
 
-        const invokeHelper = (ref: any, eventData: Record<string, unknown> = {}, args: unknown[] = []) => {
+        const invokeHelper = (
+          ref: any,
+          eventData: Record<string, unknown> = {},
+          args: unknown[] = []
+        ) => {
           if (ref) {
-            const executor = createSingleActionExecutor(ref, { invokeCallback });
-            executor(eventData, args);
+            const executor = createSingleActionExecutor(ref, {
+              invokeCallback: currentInvokeCallback,
+            });
+            void executor(eventData, args);
           }
         };
+
+        if (!('Notification' in window)) {
+          console.warn('[Refast] Desktop notifications are not supported in this browser.');
+          invokeHelper(onPermissionDeniedRef);
+          return;
+        }
 
         const showNotification = () => {
           const options: NotificationOptions = {
@@ -304,7 +434,6 @@ export function EventManagerProvider({
           console.warn('[Refast] Desktop notification permission is denied.');
           invokeHelper(onPermissionDeniedRef);
         } else {
-          // permission is 'default', request it
           Notification.requestPermission().then((permission) => {
             if (permission === 'granted') {
               invokeHelper(onPermissionGrantedRef);
@@ -320,7 +449,7 @@ export function EventManagerProvider({
 
     unregister.push(
       registerMessageHandler('debug_event', (msg) => {
-        if (msg.event && window.__REFAST_DEBUG__) {
+        if (msg.event && isDebugEnabled()) {
           refastBus.emit('refast:debug-error', {
             type: msg.event.type,
             message: msg.event.message,
@@ -331,148 +460,132 @@ export function EventManagerProvider({
       })
     );
 
+    unregister.push(
+      registerMessageHandler('validation_error', (msg) => {
+        if (isDebugEnabled()) {
+          refastBus.emit('refast:debug-error', {
+            type: 'Backend Validation Error',
+            message: 'WebSocket message validation failed on the backend.',
+            timestamp: Date.now(),
+            details: msg.details,
+          });
+        }
+      })
+    );
+
     return () => unregister.forEach((f) => f());
   }, [registerMessageHandler]);
 
-  // Listen for refast:callback and refast:custom-event events dispatched by refastJsHelper.
+  // Listen for refast:callback and refast:custom-event events dispatched by refastJsHelper / ConnectionStatus.
   useEffect(() => {
     const unsubCallback = refastBus.on('refast:callback', ({ callbackId, data }) => {
-      if (websocketRef.current && websocketRef.current.readyState === WebSocket.OPEN) {
-        websocketRef.current.send(
-          JSON.stringify({ type: 'callback', callbackId, data }),
-        );
-      } else {
-        console.warn('WebSocket not connected, cannot invoke callback');
-      }
+      sendOrQueue({ type: 'callback', callbackId, data });
     });
 
     const unsubEvent = refastBus.on('refast:custom-event', ({ eventType, data }) => {
-      if (websocketRef.current && websocketRef.current.readyState === WebSocket.OPEN) {
-        websocketRef.current.send(
-          JSON.stringify({ type: 'event', eventType, data }),
-        );
-      } else {
-        console.warn('WebSocket not connected, cannot emit custom event');
-      }
+      sendOrQueue({ type: 'event', eventType, data });
     });
 
     return () => {
       unsubCallback();
       unsubEvent();
     };
+  }, [sendOrQueue]);
+
+  // Dispatch an already-parsed message to all update handlers and registered type handlers
+  // with isolated try/catch per handler so one failing handler never breaks others or gets
+  // misreported as a JSON parse error.
+  const dispatchParsedMessage = useCallback((rawMessage: unknown) => {
+    if (!rawMessage || typeof rawMessage !== 'object') return;
+    const message = rawMessage as UpdateMessage;
+
+    if (message.type === 'pong') return;
+
+    updateHandlers.current.forEach((handler) => {
+      try {
+        handler(message);
+      } catch (error) {
+        console.error('[Refast] Error in update handler:', error);
+      }
+    });
+
+    messageHandlerRegistry.current.get(message.type)?.forEach((handler) => {
+      try {
+        handler(message);
+      } catch (error) {
+        console.error(`[Refast] Error in message handler for '${message.type}':`, error);
+      }
+    });
   }, []);
 
-  // Handle incoming messages — route to update handlers then to the registry.
+  // Subscribe to incoming messages — prefer pre-parsed stream from useWebSocket (1x JSON.parse total),
+  // falling back to direct WebSocket listener when EventManagerProvider is mounted standalone.
   useEffect(() => {
+    if (subscribeMessage) {
+      return subscribeMessage(dispatchParsedMessage);
+    }
+
     if (!websocket) return;
 
     const handleMessage = (event: MessageEvent) => {
+      let message: unknown;
       try {
-        const message: UpdateMessage = JSON.parse(event.data);
-
-        // Notify all registered update handlers (StateManager, ToastManager, etc.)
-        updateHandlers.current.forEach((handler) => handler(message));
-
-        // Dispatch to type-specific registered handlers.
-        messageHandlerRegistry.current.get(message.type)?.forEach((handler) => handler(message));
+        message = JSON.parse(event.data);
       } catch (error) {
-        console.error('Error parsing WebSocket message:', error);
+        console.error('[Refast] Error parsing WebSocket message:', error);
+        return;
       }
-      try {
-        const message = JSON.parse(event.data);
-        if (message.type === 'validation_error' && window.__REFAST_DEBUG__) {
-          refastBus.emit('refast:debug-error', {
-            type: 'Backend Validation Error',
-            message: 'WebSocket message validation failed on the backend.',
-            timestamp: Date.now(),
-            details: message.details
-          });
-        }
-      } catch {
-        // ignore
-      }
+
+      dispatchParsedMessage(message);
     };
 
     websocket.addEventListener('message', handleMessage);
     return () => websocket.removeEventListener('message', handleMessage);
-  }, [websocket]);
-
-  const invokeCallback = useCallback(
-    (callbackId: string, data: Record<string, unknown>, eventData?: Record<string, unknown>) => {
-      if (!websocket || websocket.readyState !== WebSocket.OPEN) {
-        console.warn('WebSocket not connected');
-        return;
-      }
-
-      // Send bound args + props as 'data' (becomes **kwargs on the backend)
-      // Send DOM event data separately as 'eventData' (accessible via ctx.event_data)
-      const message: EventMessage = {
-        type: 'callback',
-        callbackId,
-        data,
-        ...(eventData && Object.keys(eventData).length > 0 ? { eventData } : {}),
-      };
-
-      websocket.send(JSON.stringify(message));
-    },
-    [websocket]
-  );
+  }, [subscribeMessage, websocket, dispatchParsedMessage]);
 
   const emitEvent = useCallback(
     (eventType: string, data: unknown) => {
-      if (!websocket || websocket.readyState !== WebSocket.OPEN) {
-        console.warn('WebSocket not connected');
-        return;
-      }
-
       const message: EventMessage = {
         type: 'event',
         eventType,
         data: data as Record<string, unknown>,
       };
 
-      websocket.send(JSON.stringify(message));
+      sendOrQueue(message);
     },
-    [websocket]
+    [sendOrQueue]
   );
 
   const subscribe = useCallback(
     (channel: string) => {
-      if (!websocket || websocket.readyState !== WebSocket.OPEN) return;
-
       const message: EventMessage = {
         type: 'subscribe',
         eventType: channel,
       };
 
-      websocket.send(JSON.stringify(message));
+      sendOrQueue(message);
     },
-    [websocket]
+    [sendOrQueue]
   );
 
   const unsubscribe = useCallback(
     (channel: string) => {
-      if (!websocket || websocket.readyState !== WebSocket.OPEN) return;
-
       const message: EventMessage = {
         type: 'unsubscribe',
         eventType: channel,
       };
 
-      websocket.send(JSON.stringify(message));
+      sendOrQueue(message);
     },
-    [websocket]
+    [sendOrQueue]
   );
 
-  const onUpdate = useCallback(
-    (handler: (message: UpdateMessage) => void) => {
-      updateHandlers.current.add(handler);
-      return () => {
-        updateHandlers.current.delete(handler);
-      };
-    },
-    []
-  );
+  const onUpdate = useCallback((handler: (message: UpdateMessage) => void) => {
+    updateHandlers.current.add(handler);
+    return () => {
+      updateHandlers.current.delete(handler);
+    };
+  }, []);
 
   const value = useMemo(
     () => ({
@@ -487,11 +600,7 @@ export function EventManagerProvider({
     [invokeCallback, emitEvent, subscribe, unsubscribe, onUpdate, registerMessageHandler, websocket]
   );
 
-  return (
-    <EventManagerContext.Provider value={value}>
-      {children}
-    </EventManagerContext.Provider>
-  );
+  return <EventManagerContext.Provider value={value}>{children}</EventManagerContext.Provider>;
 }
 
 /**
@@ -510,10 +619,7 @@ export function useEventManager(): EventManagerContextValue {
 /**
  * Hook to listen for specific event types.
  */
-export function useEvent(
-  eventType: string,
-  handler: (data: unknown) => void
-): void {
+export function useEvent(eventType: string, handler: (data: unknown) => void): void {
   const { onUpdate } = useEventManager();
 
   useEffect(() => {

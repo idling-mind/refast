@@ -6,12 +6,116 @@ enabling state that persists across page refreshes and browser restarts.
 """
 
 import asyncio
+import base64
+import copy
+import hashlib
+import hmac
 import json
+import logging
+import secrets
+import struct
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     from refast.context import Context
+
+logger = logging.getLogger(__name__)
+
+_STR_TAG = "__refast_str__:"
+_ENC_PREFIX = "refast:enc:v1:"
+_ENC_VERSION = b"\x01"
+_NONCE_SIZE = 16
+_TAG_SIZE = 32
+
+
+class _StoreCipher:
+    """
+    Authenticated symmetric cipher (HMAC-SHA256 CTR + Encrypt-then-MAC).
+
+    Uses only Python standard library cryptographic primitives with domain-separated
+    encryption and authentication subkeys derived from the application secret_key,
+    and binds associated data (storage type + key name) to prevent cross-key swapping.
+    """
+
+    def __init__(self, secret_key: str):
+        master = secret_key.encode("utf-8")
+        self._enc_key = hmac.new(master, b"refast-store-enc-v1", hashlib.sha256).digest()
+        self._mac_key = hmac.new(master, b"refast-store-mac-v1", hashlib.sha256).digest()
+
+    def _keystream(self, nonce: bytes, length: int) -> bytes:
+        blocks: list[bytes] = []
+        generated = 0
+        counter = 0
+        while generated < length:
+            block = hmac.new(
+                self._enc_key,
+                nonce + struct.pack(">Q", counter),
+                hashlib.sha256,
+            ).digest()
+            blocks.append(block)
+            generated += len(block)
+            counter += 1
+        return b"".join(blocks)[:length]
+
+    def _compute_tag(self, version: bytes, nonce: bytes, aad: bytes, ciphertext: bytes) -> bytes:
+        mac_input = version + nonce + struct.pack(">I", len(aad)) + aad + ciphertext
+        return hmac.new(self._mac_key, mac_input, hashlib.sha256).digest()
+
+    def encrypt(self, plaintext: str, *, aad: str = "") -> str:
+        """Encrypt and authenticate a UTF-8 plaintext string."""
+        nonce = secrets.token_bytes(_NONCE_SIZE)
+        pt_bytes = plaintext.encode("utf-8")
+        ks = self._keystream(nonce, len(pt_bytes))
+        ct_bytes = bytes(a ^ b for a, b in zip(pt_bytes, ks, strict=True))
+        tag = self._compute_tag(_ENC_VERSION, nonce, aad.encode("utf-8"), ct_bytes)
+        token = base64.urlsafe_b64encode(_ENC_VERSION + nonce + ct_bytes + tag).decode("ascii")
+        return f"{_ENC_PREFIX}{token}"
+
+    def decrypt(self, token: str, *, aad: str = "") -> str:
+        """Verify authentication tag and decrypt a token back to UTF-8 plaintext."""
+        if not isinstance(token, str) or not token.startswith(_ENC_PREFIX):
+            raise ValueError("Invalid encrypted store payload prefix")
+
+        encoded = token[len(_ENC_PREFIX) :]
+        try:
+            raw = base64.urlsafe_b64decode(encoded.encode("ascii"))
+        except Exception as exc:
+            raise ValueError(f"Invalid base64 in encrypted payload: {exc}") from exc
+
+        min_len = len(_ENC_VERSION) + _NONCE_SIZE + _TAG_SIZE
+        if len(raw) < min_len:
+            raise ValueError("Encrypted payload too short")
+
+        version = raw[:1]
+        if version != _ENC_VERSION:
+            raise ValueError(f"Unsupported encryption version: {version!r}")
+
+        nonce = raw[1 : 1 + _NONCE_SIZE]
+        ct_bytes = raw[1 + _NONCE_SIZE : -_TAG_SIZE]
+        tag = raw[-_TAG_SIZE:]
+
+        expected_tag = self._compute_tag(version, nonce, aad.encode("utf-8"), ct_bytes)
+        if not hmac.compare_digest(tag, expected_tag):
+            raise ValueError("Encrypted payload authentication failed")
+
+        ks = self._keystream(nonce, len(ct_bytes))
+        pt_bytes = bytes(a ^ b for a, b in zip(ct_bytes, ks, strict=True))
+        try:
+            return pt_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"Decrypted payload is not valid UTF-8: {exc}") from exc
+
+
+def _is_ambiguous_json_string(value: str) -> bool:
+    """Return True if a string would be misinterpreted by json.loads or tag prefixes."""
+    if value.startswith(_STR_TAG) or value.startswith(_ENC_PREFIX):
+        return True
+    try:
+        json.loads(value)
+        return True
+    except (json.JSONDecodeError, ValueError):
+        return False
 
 
 class Encoder(Protocol):
@@ -65,6 +169,7 @@ class BrowserStore(ABC):
         ctx: "Context",
         encoder: Encoder | None = None,
         encrypt: bool = False,
+        secret_key: str | None = None,
     ):
         """
         Initialize the browser store.
@@ -73,15 +178,31 @@ class BrowserStore(ABC):
             storage_type: Either "local" or "session"
             ctx: The request context for WebSocket communication
             encoder: Custom encoder for serialization (default: JSONEncoder)
-            encrypt: Whether to encrypt stored values (default: False)
+            encrypt: Whether to encrypt stored values server-side (default: False)
+            secret_key: Optional encryption secret (falls back to ``ctx._app.secret_key``)
+
+        Raises:
+            ValueError: If ``encrypt=True`` and no secret_key is configured
         """
         self._storage_type = storage_type
         self._ctx = ctx
         self._encoder = encoder or JSONEncoder()
         self._encrypt = encrypt
+        self._cipher: _StoreCipher | None = None
+        if encrypt:
+            resolved_secret = secret_key or getattr(getattr(ctx, "_app", None), "secret_key", None)
+            if not resolved_secret or not isinstance(resolved_secret, str):
+                raise ValueError(
+                    "BrowserStore encryption requires a secret_key "
+                    "(configure RefastApp(secret_key=...) or pass secret_key=...)"
+                )
+            self._cipher = _StoreCipher(resolved_secret)
+
         self._data: dict[str, Any] = {}
         self._pending_updates: list[dict[str, Any]] = []
+        self._pending_ops: list[tuple[str, str | None, Any]] = []
         self._sync_scheduled = False
+        self._background_tasks: set[asyncio.Task[Any]] = set()
 
     @property
     def storage_type(self) -> str:
@@ -111,9 +232,9 @@ class BrowserStore(ABC):
         Get all stored values.
 
         Returns:
-            Dictionary of all stored key-value pairs
+            Deep-copied dictionary of all stored key-value pairs
         """
-        return self._data.copy()
+        return copy.deepcopy(self._data)
 
     def set(self, key: str, value: Any) -> None:
         """
@@ -184,19 +305,61 @@ class BrowserStore(ABC):
         """Return all key-value pairs in storage."""
         return list(self._data.items())
 
+    def _encode_wire_value(self, key: str, value: Any) -> Any:
+        """Encode a Python value for transmission to browser storage."""
+        if self._cipher is not None:
+            encoded_json = self._encoder.encode(value)
+            return self._cipher.encrypt(encoded_json, aad=f"{self._storage_type}:{key}")
+        if isinstance(value, str):
+            if _is_ambiguous_json_string(value):
+                return f"{_STR_TAG}{value}"
+            return value
+        return value
+
+    def _decode_browser_value(self, key: str, raw_value: Any) -> tuple[bool, Any]:
+        """Decode a value received from browser storage. Returns ``(ok, value)``."""
+        if self._cipher is not None:
+            if not isinstance(raw_value, str):
+                logger.warning(
+                    "Ignoring non-string encrypted store value for %s:%s",
+                    self._storage_type,
+                    key,
+                )
+                return False, None
+            try:
+                plaintext = self._cipher.decrypt(raw_value, aad=f"{self._storage_type}:{key}")
+                return True, self._encoder.decode(plaintext)
+            except (ValueError, json.JSONDecodeError, TypeError) as exc:
+                logger.warning(
+                    "Failed to decrypt browser store key %s:%s (%s); ignoring value",
+                    self._storage_type,
+                    key,
+                    exc,
+                )
+                return False, None
+
+        if isinstance(raw_value, str):
+            if raw_value.startswith(_STR_TAG):
+                return True, raw_value[len(_STR_TAG) :]
+            try:
+                return True, json.loads(raw_value)
+            except (json.JSONDecodeError, TypeError):
+                return True, raw_value
+
+        return True, raw_value
+
     def _queue_update(self, operation: str, key: str | None, value: Any = None) -> None:
         """Queue an update and schedule automatic sync to browser."""
-        update = {
+        update: dict[str, Any] = {
             "storageType": self._storage_type,
             "operation": operation,
             "key": key,
             "encrypt": self._encrypt,
         }
-        if value is not None:
-            # Send the raw value - frontend will handle serialization
-            # This avoids double-encoding strings
-            update["value"] = value
+        if operation == "set" and key is not None:
+            update["value"] = self._encode_wire_value(key, value)
         self._pending_updates.append(update)
+        self._pending_ops.append((operation, key, copy.deepcopy(value)))
 
         # Auto-schedule sync if not already scheduled
         self._schedule_sync()
@@ -216,38 +379,69 @@ class BrowserStore(ABC):
         loop.call_soon(self._do_sync)
 
     def _do_sync(self) -> None:
-        """Perform the actual sync by creating a task."""
+        """Perform the actual sync by creating a tracked background task."""
         self._sync_scheduled = False
         try:
             loop = asyncio.get_running_loop()
-            loop.create_task(self._ctx.sync_store())
+            task = loop.create_task(self._ctx.sync_store())
+            self._background_tasks.add(task)
+            task.add_done_callback(self._on_sync_task_done)
         except RuntimeError:
             # No running event loop
             pass
+
+    def _on_sync_task_done(self, task: asyncio.Task[Any]) -> None:
+        """Log any unhandled exception from background browser store sync tasks."""
+        self._background_tasks.discard(task)
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            logger.error("Background browser store sync failed: %s", exc, exc_info=exc)
 
     def _load_from_browser(self, data: dict[str, str]) -> None:
         """
         Load data received from browser storage.
 
-        Called internally when the browser sends its storage state.
+        Validates that ``data`` is a dictionary and replays any unflushed
+        server-side pending updates on top of the browser snapshot so in-flight
+        mutations are never lost during ``resync_store``.
 
         Args:
             data: Dictionary of key-value pairs from browser
         """
-        self._data.clear()
-        for key, value in data.items():
-            # Try to parse as JSON for complex types
-            # If it fails, store the raw string value
-            try:
-                self._data[key] = json.loads(value)
-            except (json.JSONDecodeError, TypeError):
-                # Not valid JSON, store as plain string
-                self._data[key] = value
+        if not isinstance(data, dict):
+            logger.warning(
+                "Ignoring non-dict browser store payload for %s (got %s)",
+                self._storage_type,
+                type(data).__name__,
+            )
+            return
+
+        loaded: dict[str, Any] = {}
+        for key, raw_value in data.items():
+            if not isinstance(key, str):
+                continue
+            ok, decoded = self._decode_browser_value(key, raw_value)
+            if ok:
+                loaded[key] = decoded
+
+        # Preserve any dirty/unflushed server writes
+        for operation, key, val in self._pending_ops:
+            if operation == "set" and key is not None:
+                loaded[key] = copy.deepcopy(val)
+            elif operation == "delete" and key is not None:
+                loaded.pop(key, None)
+            elif operation == "clear":
+                loaded.clear()
+
+        self._data = loaded
 
     def _get_pending_updates(self) -> list[dict[str, Any]]:
         """Get and clear pending updates."""
         updates = self._pending_updates.copy()
         self._pending_updates.clear()
+        self._pending_ops.clear()
         return updates
 
     @abstractmethod
@@ -283,8 +477,9 @@ class LocalStore(BrowserStore):
         ctx: "Context",
         encoder: Encoder | None = None,
         encrypt: bool = False,
+        secret_key: str | None = None,
     ):
-        super().__init__("local", ctx, encoder, encrypt)
+        super().__init__("local", ctx, encoder, encrypt, secret_key=secret_key)
 
     def _get_storage_key_prefix(self) -> str:
         return "refast:local:"
@@ -318,8 +513,9 @@ class SessionStore(BrowserStore):
         ctx: "Context",
         encoder: Encoder | None = None,
         encrypt: bool = False,
+        secret_key: str | None = None,
     ):
-        super().__init__("session", ctx, encoder, encrypt)
+        super().__init__("session", ctx, encoder, encrypt, secret_key=secret_key)
 
     def _get_storage_key_prefix(self) -> str:
         return "refast:session:"
@@ -351,6 +547,7 @@ class Store:
         ctx: "Context",
         encoder: Encoder | None = None,
         encrypt: bool = False,
+        secret_key: str | None = None,
     ):
         """
         Initialize the store container.
@@ -359,10 +556,11 @@ class Store:
             ctx: The request context
             encoder: Custom encoder for serialization
             encrypt: Whether to encrypt stored values
+            secret_key: Optional encryption secret (falls back to ``ctx._app.secret_key``)
         """
         self._ctx = ctx
-        self._local = LocalStore(ctx, encoder, encrypt)
-        self._session = SessionStore(ctx, encoder, encrypt)
+        self._local = LocalStore(ctx, encoder, encrypt, secret_key=secret_key)
+        self._session = SessionStore(ctx, encoder, encrypt, secret_key=secret_key)
 
     @property
     def local(self) -> LocalStore:
@@ -413,6 +611,9 @@ class Store:
         Args:
             data: Dictionary with "local" and "session" keys
         """
+        if not isinstance(data, dict):
+            logger.warning("Ignoring non-dict store payload (got %s)", type(data).__name__)
+            return
         if "local" in data:
             self._local._load_from_browser(data["local"])
         if "session" in data:

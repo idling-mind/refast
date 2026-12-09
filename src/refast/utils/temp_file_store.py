@@ -1,6 +1,8 @@
 """Temporary file storage for uploaded files."""
 
 import asyncio
+import json
+import logging
 import re
 import time
 import uuid
@@ -8,6 +10,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 # Strict UUID v4 pattern used to validate externally-supplied file IDs before
 # they are composed into filesystem paths (defence-in-depth).
@@ -141,13 +145,18 @@ class TempFileStore(ABC):
         """Delete the file identified by *file_id* (no-op if not found)."""
         ...
 
+    async def close(self) -> None:
+        """Stop background tasks and release resources."""
+        return None
+
 
 class MemoryFileStore(TempFileStore):
     """
     In-memory temporary file store.
 
     Files are stored in a plain Python dict. Suitable for most use cases
-    where file sizes are reasonable (controlled by *max_size_bytes*).
+    where file sizes are reasonable (controlled by *max_size_bytes*,
+    *max_total_bytes*, and *max_files*).
 
     A background :mod:`asyncio` task cleans up expired entries automatically
     when the store is first used inside a running event loop.
@@ -155,6 +164,10 @@ class MemoryFileStore(TempFileStore):
     Args:
         max_size_bytes: Maximum allowed size per file. Defaults to 10 MiB.
         ttl_seconds: Time-to-live for stored files. Defaults to 3600 s.
+        max_total_bytes: Maximum total bytes stored across all files.
+            Defaults to 100 MiB. ``None`` disables the total-bytes cap.
+        max_files: Maximum number of stored files before oldest entries are
+            evicted. Defaults to 1000. ``None`` disables the file-count cap.
 
     Example:
         ```python
@@ -167,8 +180,12 @@ class MemoryFileStore(TempFileStore):
         self,
         max_size_bytes: int | None = 10 * 1024 * 1024,
         ttl_seconds: int = 3600,
+        max_total_bytes: int | None = 100 * 1024 * 1024,
+        max_files: int | None = 1000,
     ) -> None:
         super().__init__(max_size_bytes=max_size_bytes, ttl_seconds=ttl_seconds)
+        self.max_total_bytes = max_total_bytes
+        self.max_files = max_files
         # {file_id: (data, FileInfo, expires_at)}
         self._files: dict[str, tuple[bytes, FileInfo, float]] = {}
         self._cleanup_task: asyncio.Task[None] | None = None
@@ -186,15 +203,49 @@ class MemoryFileStore(TempFileStore):
 
     async def _cleanup_loop(self) -> None:
         while True:
-            interval = max(min(self.ttl_seconds / 2, 300), 1)
-            await asyncio.sleep(interval)
-            self._cleanup_expired()
+            try:
+                interval = max(min(self.ttl_seconds / 2, 300), 1)
+                await asyncio.sleep(interval)
+                self._cleanup_expired()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Error in MemoryFileStore cleanup loop")
 
     def _cleanup_expired(self) -> None:
         now = time.monotonic()
         expired = [fid for fid, (_, _, exp) in self._files.items() if exp <= now]
         for fid in expired:
-            del self._files[fid]
+            self._files.pop(fid, None)
+
+    def _current_total_bytes(self) -> int:
+        return sum(len(data) for data, _, _ in self._files.values())
+
+    def _evict_for_capacity(self, incoming_size: int) -> None:
+        """Evict oldest entries until file-count and total-byte quotas are satisfied."""
+        self._cleanup_expired()
+        if self.max_files is not None:
+            while self._files and len(self._files) >= self.max_files:
+                oldest_id = next(iter(self._files))
+                self._files.pop(oldest_id, None)
+        if self.max_total_bytes is not None:
+            total = self._current_total_bytes()
+            while self._files and total + incoming_size > self.max_total_bytes:
+                oldest_id = next(iter(self._files))
+                removed = self._files.pop(oldest_id, None)
+                if removed is not None:
+                    total -= len(removed[0])
+
+    async def close(self) -> None:
+        """Cancel and await the background cleanup task."""
+        task = self._cleanup_task
+        self._cleanup_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
     # ── TempFileStore interface ────────────────────────────────────────────
 
@@ -207,6 +258,16 @@ class MemoryFileStore(TempFileStore):
         user_upload: bool = False,
     ) -> FileInfo:
         self._validate_size(data)
+        if self.max_total_bytes is not None and len(data) > self.max_total_bytes:
+            raise ValueError(
+                f"File size {len(data)} bytes exceeds total store limit of "
+                f"{self.max_total_bytes} bytes"
+            )
+        if self.max_files is not None and self.max_files <= 0:
+            raise ValueError("Store max_files quota does not allow storing files")
+
+        self._evict_for_capacity(len(data))
+
         file_id = str(uuid.uuid4())
         info = FileInfo(
             id=file_id,
@@ -228,7 +289,7 @@ class MemoryFileStore(TempFileStore):
             return None
         data, _, expires_at = entry
         if time.monotonic() > expires_at:
-            del self._files[file_id]
+            self._files.pop(file_id, None)
             return None
         return data
 
@@ -238,7 +299,7 @@ class MemoryFileStore(TempFileStore):
             return None
         _, info, expires_at = entry
         if time.monotonic() > expires_at:
-            del self._files[file_id]
+            self._files.pop(file_id, None)
             return None
         return info
 
@@ -250,8 +311,10 @@ class DiskFileStore(TempFileStore):
     """
     Disk-based temporary file store.
 
-    Files are written to a temporary directory.  Suitable for large files
-    where keeping them in memory is impractical.
+    Files are written to a temporary directory alongside ``.meta.json`` sidecar
+    files so metadata survives worker restarts and is readable across multiple
+    worker processes. Disk I/O is offloaded to worker threads via
+    :func:`asyncio.to_thread`.
 
     A background :mod:`asyncio` task cleans up expired files automatically.
 
@@ -260,6 +323,10 @@ class DiskFileStore(TempFileStore):
         ttl_seconds: Time-to-live for stored files. Defaults to 3600 s.
         directory: Directory to store files in.  A new temporary directory
             under the system's temp location is created if omitted.
+        max_total_bytes: Maximum total bytes stored across all tracked files.
+            Defaults to 1 GiB. ``None`` disables the total-bytes cap.
+        max_files: Maximum number of stored files before oldest entries are
+            evicted. Defaults to 1000. ``None`` disables the file-count cap.
 
     Example:
         ```python
@@ -276,8 +343,12 @@ class DiskFileStore(TempFileStore):
         max_size_bytes: int | None = 100 * 1024 * 1024,
         ttl_seconds: int = 3600,
         directory: str | None = None,
+        max_total_bytes: int | None = 1024 * 1024 * 1024,
+        max_files: int | None = 1000,
     ) -> None:
         super().__init__(max_size_bytes=max_size_bytes, ttl_seconds=ttl_seconds)
+        self.max_total_bytes = max_total_bytes
+        self.max_files = max_files
         if directory is not None:
             self._directory = Path(directory)
         else:
@@ -285,7 +356,7 @@ class DiskFileStore(TempFileStore):
 
             self._directory = Path(tempfile.mkdtemp(prefix="refast_uploads_"))
         self._directory.mkdir(parents=True, exist_ok=True)
-        # {file_id: (FileInfo, expires_at)}
+        # {file_id: (FileInfo, monotonic_expires_at)}
         self._metadata: dict[str, tuple[FileInfo, float]] = {}
         self._cleanup_task: asyncio.Task[None] | None = None
 
@@ -305,6 +376,63 @@ class DiskFileStore(TempFileStore):
             raise ValueError(f"Invalid file ID: {file_id!r}") from exc
         return path
 
+    def _meta_path(self, file_id: str) -> Path:
+        """Return the sidecar metadata path for *file_id*."""
+        data_path = self._file_path(file_id)
+        return data_path.with_name(f"{data_path.name}.meta.json")
+
+    def _write_file_and_meta(
+        self,
+        file_id: str,
+        data: bytes,
+        meta_payload: dict[str, Any],
+    ) -> None:
+        data_path = self._file_path(file_id)
+        meta_path = self._meta_path(file_id)
+        data_path.write_bytes(data)
+        meta_path.write_text(json.dumps(meta_payload), encoding="utf-8")
+
+    def _unlink_file_and_meta(self, file_id: str) -> None:
+        self._file_path(file_id).unlink(missing_ok=True)
+        self._meta_path(file_id).unlink(missing_ok=True)
+
+    def _read_meta_from_disk(self, file_id: str) -> tuple[FileInfo, float] | None:
+        """Load metadata from the sidecar ``.meta.json`` file if present and unexpired."""
+        try:
+            data_path = self._file_path(file_id)
+            meta_path = self._meta_path(file_id)
+        except ValueError:
+            return None
+
+        if not meta_path.is_file() or not data_path.is_file():
+            return None
+
+        try:
+            raw = json.loads(meta_path.read_text(encoding="utf-8"))
+            wall_expires = float(raw["expires_at"])
+        except Exception:
+            logger.warning("Corrupted metadata sidecar for file %s; removing", file_id)
+            data_path.unlink(missing_ok=True)
+            meta_path.unlink(missing_ok=True)
+            return None
+
+        remaining = wall_expires - time.time()
+        if remaining <= 0:
+            data_path.unlink(missing_ok=True)
+            meta_path.unlink(missing_ok=True)
+            return None
+
+        info = FileInfo(
+            id=str(raw.get("id", file_id)),
+            name=str(raw.get("name", "download")),
+            size=int(raw.get("size", data_path.stat().st_size)),
+            content_type=str(raw.get("content_type", "application/octet-stream")),
+            inline=bool(raw.get("inline", False)),
+            user_upload=bool(raw.get("user_upload", False)),
+            _store=self,
+        )
+        return info, time.monotonic() + remaining
+
     # ── Cleanup ────────────────────────────────────────────────────────────
 
     def _start_cleanup(self) -> None:
@@ -317,16 +445,67 @@ class DiskFileStore(TempFileStore):
 
     async def _cleanup_loop(self) -> None:
         while True:
-            interval = max(min(self.ttl_seconds / 2, 300), 1)
-            await asyncio.sleep(interval)
-            self._cleanup_expired()
+            try:
+                interval = max(min(self.ttl_seconds / 2, 300), 1)
+                await asyncio.sleep(interval)
+                await asyncio.to_thread(self._cleanup_expired)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Error in DiskFileStore cleanup loop")
 
     def _cleanup_expired(self) -> None:
-        now = time.monotonic()
-        expired = [fid for fid, (_, exp) in self._metadata.items() if exp <= now]
+        now_mono = time.monotonic()
+        expired = [fid for fid, (_, exp) in list(self._metadata.items()) if exp <= now_mono]
         for fid in expired:
-            self._file_path(fid).unlink(missing_ok=True)
-            del self._metadata[fid]
+            self._unlink_file_and_meta(fid)
+            self._metadata.pop(fid, None)
+
+        # Also sweep any expired sidecar files on disk not tracked in this worker.
+        now_wall = time.time()
+        try:
+            for meta_file in self._directory.glob("*.meta.json"):
+                fid = meta_file.name[: -len(".meta.json")]
+                if fid in self._metadata or not _UUID_RE.match(fid):
+                    continue
+                try:
+                    raw = json.loads(meta_file.read_text(encoding="utf-8"))
+                    if float(raw.get("expires_at", 0)) <= now_wall:
+                        self._unlink_file_and_meta(fid)
+                except Exception:
+                    continue
+        except OSError:
+            pass
+
+    def _current_total_bytes(self) -> int:
+        return sum(info.size for info, _ in self._metadata.values())
+
+    def _evict_for_capacity_sync(self, incoming_size: int) -> None:
+        self._cleanup_expired()
+        if self.max_files is not None:
+            while self._metadata and len(self._metadata) >= self.max_files:
+                oldest_id = next(iter(self._metadata))
+                self._unlink_file_and_meta(oldest_id)
+                self._metadata.pop(oldest_id, None)
+        if self.max_total_bytes is not None:
+            total = self._current_total_bytes()
+            while self._metadata and total + incoming_size > self.max_total_bytes:
+                oldest_id = next(iter(self._metadata))
+                removed = self._metadata.pop(oldest_id, None)
+                self._unlink_file_and_meta(oldest_id)
+                if removed is not None:
+                    total -= removed[0].size
+
+    async def close(self) -> None:
+        """Cancel and await the background cleanup task."""
+        task = self._cleanup_task
+        self._cleanup_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
     # ── TempFileStore interface ────────────────────────────────────────────
 
@@ -339,8 +518,28 @@ class DiskFileStore(TempFileStore):
         user_upload: bool = False,
     ) -> FileInfo:
         self._validate_size(data)
+        if self.max_total_bytes is not None and len(data) > self.max_total_bytes:
+            raise ValueError(
+                f"File size {len(data)} bytes exceeds total store limit of "
+                f"{self.max_total_bytes} bytes"
+            )
+        if self.max_files is not None and self.max_files <= 0:
+            raise ValueError("Store max_files quota does not allow storing files")
+
+        await asyncio.to_thread(self._evict_for_capacity_sync, len(data))
+
         file_id = str(uuid.uuid4())
-        self._file_path(file_id).write_bytes(data)
+        wall_expires = time.time() + self.ttl_seconds
+        meta_payload = {
+            "id": file_id,
+            "name": filename,
+            "size": len(data),
+            "content_type": content_type,
+            "inline": inline,
+            "user_upload": user_upload,
+            "expires_at": wall_expires,
+        }
+        await asyncio.to_thread(self._write_file_and_meta, file_id, data, meta_payload)
         info = FileInfo(
             id=file_id,
             name=filename,
@@ -356,31 +555,47 @@ class DiskFileStore(TempFileStore):
         return info
 
     async def get_file(self, file_id: str) -> bytes | None:
+        if not _UUID_RE.match(file_id):
+            return None
         entry = self._metadata.get(file_id)
         if entry is None:
-            return None
+            loaded = await asyncio.to_thread(self._read_meta_from_disk, file_id)
+            if loaded is None:
+                return None
+            self._metadata[file_id] = loaded
+            entry = loaded
         _, expires_at = entry
         if time.monotonic() > expires_at:
-            self._file_path(file_id).unlink(missing_ok=True)
-            del self._metadata[file_id]
-            return None
-        path = self._file_path(file_id)
-        if not path.exists():
+            await asyncio.to_thread(self._unlink_file_and_meta, file_id)
             self._metadata.pop(file_id, None)
             return None
-        return path.read_bytes()
+        path = self._file_path(file_id)
+        if not await asyncio.to_thread(path.exists):
+            self._metadata.pop(file_id, None)
+            return None
+        try:
+            return await asyncio.to_thread(path.read_bytes)
+        except FileNotFoundError:
+            self._metadata.pop(file_id, None)
+            return None
 
     async def get_file_info(self, file_id: str) -> FileInfo | None:
+        if not _UUID_RE.match(file_id):
+            return None
         entry = self._metadata.get(file_id)
         if entry is None:
-            return None
+            loaded = await asyncio.to_thread(self._read_meta_from_disk, file_id)
+            if loaded is None:
+                return None
+            self._metadata[file_id] = loaded
+            entry = loaded
         info, expires_at = entry
         if time.monotonic() > expires_at:
-            self._file_path(file_id).unlink(missing_ok=True)
-            del self._metadata[file_id]
+            await asyncio.to_thread(self._unlink_file_and_meta, file_id)
+            self._metadata.pop(file_id, None)
             return None
         return info
 
     async def delete_file(self, file_id: str) -> None:
-        self._file_path(file_id).unlink(missing_ok=True)
+        await asyncio.to_thread(self._unlink_file_and_meta, file_id)
         self._metadata.pop(file_id, None)

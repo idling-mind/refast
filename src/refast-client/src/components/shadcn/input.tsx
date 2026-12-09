@@ -159,9 +159,11 @@ export function Input({
   React.useEffect(() => {
     if (value !== undefined && value !== lastValueRef.current) {
       lastValueRef.current = value;
-      if (!debounceTimeout.current) {
-        setLocalValue(value);
+      if (debounceTimeout.current !== null) {
+        window.clearTimeout(debounceTimeout.current);
+        debounceTimeout.current = null;
       }
+      setLocalValue(value);
     }
   }, [value]);
 
@@ -340,9 +342,11 @@ export function Textarea({
   React.useEffect(() => {
     if (value !== undefined && value !== lastValueRef.current) {
       lastValueRef.current = value;
-      if (!debounceTimeout.current) {
-        setLocalValue(value);
+      if (debounceTimeout.current !== null) {
+        window.clearTimeout(debounceTimeout.current);
+        debounceTimeout.current = null;
       }
+      setLocalValue(value);
     }
   }, [value]);
 
@@ -960,22 +964,27 @@ export function CheckboxGroup({
   const [localValue, setLocalValue] = React.useState<string[]>(
     value !== undefined ? value : (defaultValue || [])
   );
+  const localValueRef = React.useRef<string[]>(localValue);
+  localValueRef.current = localValue;
+  const onChangeRef = React.useRef(onChange);
+  onChangeRef.current = onChange;
 
   React.useEffect(() => {
     if (value !== undefined) {
+      localValueRef.current = value;
       setLocalValue(value);
     }
   }, [value]);
 
   const handleItemChange = React.useCallback((itemValue: string, checked: boolean) => {
-    setLocalValue((prev) => {
-      const next = checked
-        ? prev.includes(itemValue) ? prev : [...prev, itemValue]
-        : prev.filter((v) => v !== itemValue);
-      if (onChange) onChange(next);
-      return next;
-    });
-  }, [onChange]);
+    const prev = localValueRef.current;
+    const next = checked
+      ? (prev.includes(itemValue) ? prev : [...prev, itemValue])
+      : prev.filter((v) => v !== itemValue);
+    localValueRef.current = next;
+    setLocalValue(next);
+    onChangeRef.current?.(next);
+  }, []);
 
   const ctxValue = React.useMemo<CheckboxGroupContextValue>(() => ({
     groupValue: localValue,

@@ -5,11 +5,19 @@ import { cn } from '../../utils';
 // Form - intercepts the native submit event and routes data to a server callback
 // ============================================================================
 
+export interface FormFileMetadata {
+  name: string;
+  size: number;
+  type: string;
+}
+
+export type FormFieldValue = string | FormFileMetadata;
+
 interface FormProps {
   id?: string;
   className?: string;
   /** Callback fired when the form is submitted. Receives all named field values. */
-  onSubmit?: (data: Record<string, string>) => void;
+  onSubmit?: (data: Record<string, any>) => void;
   children?: React.ReactNode;
   'data-refast-id'?: string;
   /** Whether to include disabled form input values in the payload. Defaults to true. */
@@ -79,21 +87,24 @@ export function Form({
         });
       }
 
-      const data: Record<string, string | string[]> = {};
+      const data: Record<string, FormFieldValue | FormFieldValue[]> = {};
       formData.forEach((value, key) => {
-        const valStr = value.toString();
-        if (key in data) {
+        const serialized: FormFieldValue =
+          typeof File !== 'undefined' && value instanceof File
+            ? { name: value.name, size: value.size, type: value.type }
+            : String(value);
+        if (Object.prototype.hasOwnProperty.call(data, key)) {
           const existing = data[key];
           if (Array.isArray(existing)) {
-            existing.push(valStr);
+            existing.push(serialized);
           } else {
-            data[key] = [existing, valStr];
+            data[key] = [existing, serialized];
           }
         } else {
-          data[key] = valStr;
+          data[key] = serialized;
         }
       });
-      onSubmit(data as Record<string, string>);
+      onSubmit(data);
     }
   };
 
@@ -116,6 +127,7 @@ export function Form({
 
 interface FormFieldProps {
   id?: string;
+  htmlFor?: string;
   className?: string;
   /** Label text displayed above the field. */
   label?: string;
@@ -135,6 +147,7 @@ interface FormFieldProps {
  */
 export function FormField({
   id,
+  htmlFor,
   className,
   label,
   hint,
@@ -143,10 +156,41 @@ export function FormField({
   children,
   'data-refast-id': dataRefastId,
 }: FormFieldProps): React.ReactElement<any> {
+  const generatedId = React.useId();
+
+  const childrenArray = React.Children.toArray(children);
+  const singleChild = childrenArray.length === 1 && React.isValidElement(childrenArray[0])
+    ? (childrenArray[0] as React.ReactElement<Record<string, unknown>>)
+    : null;
+
+  const childTreeId =
+    singleChild?.props &&
+    'tree' in singleChild.props &&
+    typeof singleChild.props.tree === 'object' &&
+    singleChild.props.tree !== null
+      ? ((singleChild.props.tree as { id?: string }).id)
+      : undefined;
+  const directChildId = typeof singleChild?.props?.id === 'string' ? singleChild.props.id : undefined;
+
+  const isDirectDomInput =
+    singleChild !== null &&
+    typeof singleChild.type === 'string' &&
+    ['input', 'select', 'textarea'].includes(singleChild.type);
+
+  const labelTargetId = htmlFor || directChildId || childTreeId || (isDirectDomInput ? generatedId : (id || generatedId));
+
+  const renderedChildren =
+    isDirectDomInput && !directChildId
+      ? React.cloneElement(singleChild, { id: labelTargetId })
+      : children;
+
   return (
     <div id={id} className={cn('space-y-1', className)} data-refast-id={dataRefastId}>
       {label && (
-        <label className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
+        <label
+          htmlFor={labelTargetId}
+          className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
+        >
           {label}
           {required && <span className="ml-1 text-destructive">*</span>}
         </label>
@@ -154,7 +198,7 @@ export function FormField({
       {hint && (
         <p className="text-xs text-muted-foreground">{hint}</p>
       )}
-      {children}
+      {renderedChildren}
       {error && (
         <p className="text-xs text-destructive">{error}</p>
       )}

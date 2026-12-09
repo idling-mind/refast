@@ -5,11 +5,27 @@ import os
 import re
 import uuid
 from abc import ABC, abstractmethod
+from contextvars import ContextVar
 from typing import Any, Literal, Self, Union, cast
 
 ComponentSize = Literal["xs", "sm", "md", "lg", "xl"]
 
 logger = logging.getLogger(__name__)
+
+# Active render traversal state: (visited_component_ids, current_depth, max_depth)
+_render_context: ContextVar[tuple[set[int], int, int] | None] = ContextVar(
+    "_render_context", default=None
+)
+
+
+def serialize_action(val: Any) -> Any:
+    """Safely serialize a Callback/Action or return non-serializable values as-is."""
+    if val is None:
+        return None
+    serialize_fn = getattr(val, "serialize", None)
+    if callable(serialize_fn):
+        return serialize_fn()
+    return val
 
 # Enable prop validation in development mode
 _VALIDATE_PROPS = os.environ.get("REFAST_VALIDATE_PROPS", "").lower() in ("1", "true", "yes")
@@ -129,33 +145,114 @@ class Component(ABC):
             children_seq = self._children
         return [c for c in children_seq if isinstance(c, Component)]
 
-    def _render_children(self) -> list[dict[str, Any] | str]:
+    def _render_children(
+        self,
+        _visited: set[int] | None = None,
+        _depth: int | None = None,
+        max_depth: int = 128,
+    ) -> list[dict[str, Any] | str]:
         """Render all children to dicts, filtering out None values."""
-        result = []
-        if isinstance(self._children, (str, Component, dict)):
-            self._children = [self._children]
-        elif self._children is None:
-            self._children = []
-        for child in self._children:
-            if child is None:
-                continue
-            if isinstance(child, Component):
-                result.append(child.render())
-            elif isinstance(child, dict):
-                result.append(child)
-            else:
-                result.append(str(child))
+        ctx_state = _render_context.get()
+        if _visited is not None:
+            visited = _visited
+            depth = _depth if _depth is not None else 0
+            limit = max_depth
+        elif ctx_state is not None:
+            visited, depth, limit = ctx_state
+        else:
+            visited = set()
+            depth = 0
+            limit = max_depth
+
+        self_id = id(self)
+        if self_id in visited:
+            raise ValueError(f"Circular component reference detected while rendering {self!r}")
+        if depth >= limit:
+            raise ValueError(
+                f"Maximum component render depth ({limit}) exceeded while rendering {self!r}"
+            )
+
+        raw_children = self._children
+        if raw_children is None:
+            children_seq: list[Any] = []
+        elif isinstance(raw_children, (str, Component, dict)):
+            children_seq = [raw_children]
+        else:
+            children_seq = list(raw_children)
+
+        visited.add(self_id)
+        token = _render_context.set((visited, depth + 1, limit))
+        result: list[dict[str, Any] | str] = []
+        try:
+            for child in children_seq:
+                if child is None:
+                    continue
+                if isinstance(child, Component):
+                    if id(child) in visited:
+                        raise ValueError(
+                            f"Circular component reference detected while rendering {child!r}"
+                        )
+                    if depth + 1 >= limit:
+                        raise ValueError(
+                            f"Maximum component render depth ({limit}) exceeded "
+                            f"while rendering {child!r}"
+                        )
+                    result.append(child.render())
+                elif isinstance(child, dict):
+                    result.append(child)
+                else:
+                    result.append(str(child))
+        finally:
+            _render_context.reset(token)
+            visited.discard(self_id)
         return result
 
+    def _render_component(
+        self,
+        component: "Component",
+        *,
+        _visited: set[int] | None = None,
+        _depth: int | None = None,
+        max_depth: int = 128,
+    ) -> dict[str, Any]:
+        """Render a single nested Component attribute with cycle and depth guards."""
+        ctx_state = _render_context.get()
+        if _visited is not None:
+            visited = _visited
+            depth = _depth if _depth is not None else 0
+            limit = max_depth
+        elif ctx_state is not None:
+            visited, depth, limit = ctx_state
+        else:
+            visited = set()
+            depth = 0
+            limit = max_depth
+
+        self_id = id(self)
+        comp_id = id(component)
+        if comp_id == self_id or comp_id in visited:
+            raise ValueError(
+                f"Circular component reference detected while rendering {component!r}"
+            )
+        if depth + 1 >= limit:
+            raise ValueError(
+                f"Maximum component render depth ({limit}) exceeded while rendering {component!r}"
+            )
+
+        added_self = self_id not in visited
+        if added_self:
+            visited.add(self_id)
+        token = _render_context.set((visited, depth + 1, limit))
+        try:
+            return component.render()
+        finally:
+            _render_context.reset(token)
+            if added_self:
+                visited.discard(self_id)
+
     def _serialize_extra_props(self) -> dict[str, Any]:
-        """Serialize extra_props, handling Callback objects."""
-        result = {}
-        for key, value in self.extra_props.items():
-            if hasattr(value, "serialize") and callable(value.serialize):
-                # Keep snake_case - frontend will convert to camelCase
-                result[key] = value.serialize()
-            else:
-                result[key] = value
+        """Serialize extra_props, handling Callback/Action objects."""
+        result = {key: serialize_action(value) for key, value in self.extra_props.items()}
 
         if self.style:
             result["style"] = self.style
@@ -236,11 +333,7 @@ class Container(Component):
             **self._serialize_extra_props(),
         }
         if self.on_click is not None:
-            props["on_click"] = (
-                self.on_click.serialize()
-                if hasattr(self.on_click, "serialize") and callable(self.on_click.serialize)
-                else self.on_click
-            )
+            props["on_click"] = serialize_action(self.on_click)
         return {
             "type": self.component_type,
             "id": self.id,
@@ -288,11 +381,7 @@ class Text(Component):
             **self._serialize_extra_props(),
         }
         if self.on_click is not None:
-            props["on_click"] = (
-                self.on_click.serialize()
-                if hasattr(self.on_click, "serialize") and callable(self.on_click.serialize)
-                else self.on_click
-            )
+            props["on_click"] = serialize_action(self.on_click)
         return {
             "type": self.component_type,
             "id": self.id,

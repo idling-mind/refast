@@ -6,7 +6,7 @@
  * registry handles priority-based dispatch and optional event bubbling.
  */
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { useEventManager } from '../../events/EventManager';
 import { CallbackProp } from './types';
 import { isCallbackRef } from '../../utils/actionExecutor';
@@ -20,6 +20,7 @@ interface ShortcutEntry {
   priority: number;
   bubble: boolean;
   preventDefault: boolean;
+  allowInInputs: boolean;
   handler: () => void;
 }
 
@@ -28,6 +29,7 @@ const registry = new Map<string, ShortcutEntry[]>();
 
 /** Insert or update a single entry in the registry, keeping entries sorted. */
 function registerEntry(combo: string, entry: ShortcutEntry): void {
+  if (!combo) return;
   if (!registry.has(combo)) {
     registry.set(combo, []);
   }
@@ -38,6 +40,7 @@ function registerEntry(combo: string, entry: ShortcutEntry): void {
   list.push(entry);
   // Sort descending so index 0 is highest priority
   list.sort((a, b) => b.priority - a.priority);
+  ensureListener();
 }
 
 function unregisterComponent(componentId: string): void {
@@ -49,6 +52,7 @@ function unregisterComponent(componentId: string): void {
       registry.set(combo, filtered);
     }
   }
+  detachListenerIfEmpty();
 }
 
 // ---------------------------------------------------------------------------
@@ -56,9 +60,18 @@ function unregisterComponent(componentId: string): void {
 // ---------------------------------------------------------------------------
 
 /** Normalise a key combo string to a canonical form. */
-function normaliseCombo(raw: string): string {
-  const parts = raw
-    .toLowerCase()
+export function normaliseCombo(raw: string): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return '';
+  if (trimmed === '+') return '+';
+
+  // If the combo ends with a trailing literal '+' key (e.g. "ctrl++" or "ctrl+shift++"),
+  // preserve that final '+' before splitting on '+'.
+  const hasTrailingPlusKey = /\+\s*\+$/.test(trimmed);
+  const working = hasTrailingPlusKey ? trimmed.replace(/\+\s*\+$/, '') : trimmed;
+
+  const parts = working
     .split('+')
     .map((p) => p.trim())
     .filter(Boolean);
@@ -75,9 +88,15 @@ function normaliseCombo(raw: string): string {
       modifiers.add('alt');
     } else if (part === 'meta' || part === 'cmd' || part === 'command' || part === 'win') {
       modifiers.add('meta');
+    } else if (part === 'plus') {
+      keys.push('+');
     } else {
       keys.push(part);
     }
+  }
+
+  if (hasTrailingPlusKey) {
+    keys.push('+');
   }
 
   const modOrder = ['ctrl', 'shift', 'alt', 'meta'].filter((m) => modifiers.has(m));
@@ -86,61 +105,73 @@ function normaliseCombo(raw: string): string {
 
 /** Build a normalised combo string from a keyboard event. */
 function comboFromEvent(e: KeyboardEvent): string {
+  if (!e.key) return '';
   const modifiers: string[] = [];
   if (e.ctrlKey) modifiers.push('ctrl');
   if (e.shiftKey) modifiers.push('shift');
   if (e.altKey) modifiers.push('alt');
   if (e.metaKey) modifiers.push('meta');
 
-  // Normalise the key: use e.key, lowercased, with spaces replaced
-  const key = e.key.toLowerCase().replace(' ', 'space');
+  // Normalise the key: use e.key, lowercased, with space mapped to 'space'
+  const key = e.key === ' ' ? 'space' : e.key.toLowerCase();
   return [...modifiers, key].join('+');
 }
 
 // ---------------------------------------------------------------------------
-// Document-level listener (single, shared)
+// Document-level listener (single, shared, ref-counted via registry.size)
 // ---------------------------------------------------------------------------
 
 let listenerActive = false;
 
-function ensureListener(): void {
-  if (listenerActive) return;
-  listenerActive = true;
+function handleGlobalKeyDown(e: KeyboardEvent): void {
+  // Guard against browser autofill / synthetic events with missing e.key
+  if (!e.key) return;
 
+  const target = e.target as HTMLElement | null;
+  const isEditable =
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    Boolean(target?.isContentEditable);
+
+  const combo = comboFromEvent(e);
+  if (!combo) return;
+
+  const entries = registry.get(combo);
+  if (!entries || entries.length === 0) return;
+
+  let defaultPrevented = false;
+
+  for (const entry of entries) {
+    // Do not hijack shortcuts (including Ctrl+C/V/Z/A) inside editable controls
+    // unless the shortcut explicitly opts in via allowInInputs.
+    if (isEditable && !entry.allowInInputs) continue;
+
+    if (entry.preventDefault && !defaultPrevented) {
+      e.preventDefault();
+      defaultPrevented = true;
+    }
+
+    entry.handler();
+
+    if (!entry.bubble) break; // stop propagating after this handler
+  }
+}
+
+function ensureListener(): void {
+  if (listenerActive || typeof document === 'undefined') return;
+  listenerActive = true;
   document.addEventListener(
     'keydown',
-    (e: KeyboardEvent) => {
-      // Ignore events from input/textarea/contenteditable elements unless the
-      // shortcut uses Ctrl, Alt, or Meta – those are intentional global bindings.
-      const target = e.target as HTMLElement | null;
-      const isEditable =
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target?.isContentEditable;
-
-      const hasGlobalModifier = e.ctrlKey || e.altKey || e.metaKey;
-
-      if (isEditable && !hasGlobalModifier) return;
-
-      const combo = comboFromEvent(e);
-      const entries = registry.get(combo);
-      if (!entries || entries.length === 0) return;
-
-      let defaultPrevented = false;
-
-      for (const entry of entries) {
-        if (entry.preventDefault && !defaultPrevented) {
-          e.preventDefault();
-          defaultPrevented = true;
-        }
-
-        entry.handler();
-
-        if (!entry.bubble) break; // stop propagating after this handler
-      }
-    },
+    handleGlobalKeyDown,
     true, // capture phase so we run before any React synthetic events
   );
+}
+
+function detachListenerIfEmpty(): void {
+  if (!listenerActive || registry.size > 0 || typeof document === 'undefined') return;
+  document.removeEventListener('keydown', handleGlobalKeyDown, true);
+  listenerActive = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -153,11 +184,13 @@ export interface ShortcutDefinition {
 
 export interface KeyboardShortcutProps {
   id?: string;
-  shortcuts: ShortcutDefinition;
+  shortcuts?: ShortcutDefinition | null;
   priority?: number;
   bubble?: boolean;
   preventDefault?: boolean;
   enabled?: boolean;
+  /** Allow shortcuts to trigger while focus is inside input/textarea/select/contentEditable. Defaults to false. */
+  allowInInputs?: boolean;
 }
 
 /**
@@ -171,27 +204,38 @@ export function KeyboardShortcut({
   bubble = false,
   preventDefault = true,
   enabled = true,
+  allowInInputs = false,
 }: KeyboardShortcutProps): null {
   const eventManager = useEventManager();
+  const generatedId = useId();
+  const componentId = id ?? generatedId;
+
+  const safeShortcuts: ShortcutDefinition =
+    shortcuts && typeof shortcuts === 'object' ? shortcuts : {};
+
+  let shortcutsKey = '';
+  try {
+    shortcutsKey = JSON.stringify(safeShortcuts);
+  } catch {
+    shortcutsKey = '';
+  }
+
   // Stable ref so the keydown handler always uses the latest props
-  const propsRef = useRef({ shortcuts, priority, bubble, preventDefault, enabled, id });
-  propsRef.current = { shortcuts, priority, bubble, preventDefault, enabled, id };
+  const propsRef = useRef({ shortcuts: safeShortcuts, priority, bubble, preventDefault, enabled, allowInInputs, id: componentId });
+  propsRef.current = { shortcuts: safeShortcuts, priority, bubble, preventDefault, enabled, allowInInputs, id: componentId };
 
   useEffect(() => {
-    ensureListener();
-
-    const componentId = id ?? crypto.randomUUID();
-
     if (!enabled) {
       unregisterComponent(componentId);
       return;
     }
 
     // Register all combos for this component
-    for (const [rawCombo, cbRef] of Object.entries(shortcuts)) {
+    for (const [rawCombo, cbRef] of Object.entries(safeShortcuts)) {
       if (!cbRef || !isCallbackRef(cbRef)) continue;
 
       const combo = normaliseCombo(rawCombo);
+      if (!combo) continue;
       const callbackId = cbRef.callbackId;
       const boundArgs = cbRef.boundArgs ?? {};
 
@@ -199,7 +243,8 @@ export function KeyboardShortcut({
         componentId,
         priority,
         bubble,
-        preventDefault: preventDefault,
+        preventDefault,
+        allowInInputs,
         handler: () => {
           eventManager.invokeCallback(callbackId, boundArgs, {
             shortcut: rawCombo,
@@ -212,8 +257,7 @@ export function KeyboardShortcut({
     return () => {
       unregisterComponent(componentId);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, enabled, priority, bubble, preventDefault, JSON.stringify(shortcuts)]);
+  }, [componentId, enabled, priority, bubble, preventDefault, allowInInputs, shortcutsKey]);
 
   return null;
 }

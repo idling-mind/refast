@@ -2,11 +2,12 @@
 
 from typing import Any, Literal
 
-from refast.components.base import ChildrenType, Component
+from refast.components.base import ChildrenType
+from refast.components.shadcn.charts.base import ChartComponent
 from refast.context import Callback
 
 
-class PieChart(Component):
+class PieChart(ChartComponent):
     """
     Pie chart component.
 
@@ -34,11 +35,18 @@ class PieChart(Component):
         on_mouse_enter: Callback | None = None,
         on_mouse_leave: Callback | None = None,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.margin = margin or {"top": 0, "right": 0, "left": 0, "bottom": 0}
         self.on_click = on_click
         self.on_mouse_enter = on_mouse_enter
@@ -47,24 +55,18 @@ class PieChart(Component):
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": {
+        return self._render_chart(
+            {
                 "margin": self.margin,
-                "on_click": self.on_click.serialize() if self.on_click else None,
-                "on_mouse_enter": (
-                    self.on_mouse_enter.serialize() if self.on_mouse_enter else None
-                ),
-                "on_mouse_leave": (
-                    self.on_mouse_leave.serialize() if self.on_mouse_leave else None
-                ),
+                "on_click": self.on_click,
+                "on_mouse_enter": self.on_mouse_enter,
+                "on_mouse_leave": self.on_mouse_leave,
             },
-            "children": self._render_children(),
-        }
+            include_children=True,
+        )
 
 
-class Pie(Component):
+class Pie(ChartComponent):
     """
     Pie component for PieChart.
 
@@ -122,11 +124,18 @@ class Pie(Component):
         label_key: str | None = None,
         children: ChildrenType = None,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.label_key = label_key
         # Auto-inject fill colors by index when data items have no fill
         if data and not any("fill" in item for item in data):
@@ -160,10 +169,8 @@ class Pie(Component):
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": {
+        return self._render_chart(
+            {
                 "data": self.data,
                 "data_key": self.data_key,
                 "name_key": self.name_key,
@@ -189,13 +196,12 @@ class Pie(Component):
                 "animation_duration": self.animation_duration,
                 "animationEasing": self.animation_easing,
                 "hide": self.hide,
-                **self.extra_props,
             },
-            "children": self._render_children(),
-        }
+            include_children=True,
+        )
 
 
-class PieLabel(Component):
+class PieLabel(ChartComponent):
     """Label configuration component for Pie."""
 
     component_type: str = "PieLabel"
@@ -203,24 +209,24 @@ class PieLabel(Component):
     def __init__(
         self,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
-        self.props = extra_props or {}
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
 
     def render(self) -> dict[str, Any]:
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": {
-                **self.props,
-            },
-        }
+        return self._render_chart(include_children=False)
 
 
-class Sector(Component):
+class Sector(ChartComponent):
     """Sector component for custom active shape."""
 
     component_type: str = "Sector"
@@ -228,16 +234,18 @@ class Sector(Component):
     def __init__(
         self,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
-        self.props = extra_props or {}
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
 
     def render(self) -> dict[str, Any]:
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": self.props,
-        }
+        return self._render_chart(include_children=False)

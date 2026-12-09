@@ -119,10 +119,20 @@ export interface ComponentUpdate {
 }
 
 /**
+ * Toast action/cancel button configuration from backend.
+ * Supports either a full `AnyActionRef` (`callback`) or a legacy `callback_id`.
+ */
+export interface ToastActionConfig {
+  label: string;
+  callback?: AnyActionRef;
+  callback_id?: string;
+}
+
+/**
  * Update message from backend.
  */
 export interface UpdateMessage {
-  type: 'update' | 'state_update' | 'navigate' | 'toast' | 'event' | 'refresh' | 'store_update' | 'store_ready' | 'page_render' | 'js_exec' | 'resync_store' | 'bound_method_call' | 'theme_update' | 'desktop_notification' | 'debug_event';
+  type: 'update' | 'state_update' | 'navigate' | 'toast' | 'event' | 'refresh' | 'store_update' | 'store_ready' | 'page_render' | 'js_exec' | 'resync_store' | 'bound_method_call' | 'theme_update' | 'desktop_notification' | 'debug_event' | 'pong' | 'validation_error';
   operation?: 'replace' | 'append' | 'prepend' | 'remove' | 'update_props' | 'update_children' | 'append_prop';
   event?: {
     type: string;
@@ -156,8 +166,8 @@ export interface UpdateMessage {
   close_button?: boolean;
   invert?: boolean;
   icon?: string;
-  action?: { label: string; callback_id: string };
-  cancel?: { label: string; callback_id: string };
+  action?: ToastActionConfig;
+  cancel?: ToastActionConfig;
   id?: string;  // toast_id
   // JS execution properties
   code?: string;
@@ -167,6 +177,9 @@ export interface UpdateMessage {
   kwargs?: Record<string, unknown>;
   // Theme update properties
   theme?: ThemePayload;
+  // Heartbeat / validation error properties
+  ts?: number;
+  details?: unknown;
   // Desktop notification properties
   title?: string;
   body?: string;
@@ -233,6 +246,14 @@ export interface WebSocketOptions {
   reconnect?: boolean;
   reconnectInterval?: number;
   maxReconnectAttempts?: number;
+  /** Interval in ms between heartbeat ping frames (0 or omitted disables heartbeat). */
+  heartbeatInterval?: number;
+  /** Timeout in ms waiting for a pong/message before closing a stale socket (default 10000). */
+  heartbeatTimeout?: number;
+  /** Maximum number of outgoing messages queued while disconnected/reconnecting (default 50). */
+  maxQueueSize?: number;
+  /** Optional handler invoked once per parsed incoming JSON message. */
+  onMessage?: (message: unknown) => void;
   onOpen?: () => void;
   onClose?: () => void;
   onError?: (error: Event) => void;

@@ -1,9 +1,10 @@
 """Component registry for custom React components."""
 
+import threading
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
-from refast.components.base import Component
+from refast.components.base import Component, serialize_action
 
 _T = TypeVar("_T", bound=Component)
 
@@ -19,6 +20,7 @@ class ComponentRegistration:
 
 
 _registry: dict[str, ComponentRegistration] = {}
+_registry_lock = threading.RLock()
 
 
 def register_component(
@@ -48,12 +50,13 @@ def register_component(
 
     def decorator(cls: _T) -> _T:
         cls.component_type = name
-        _registry[name] = ComponentRegistration(
-            name=name,
-            component_class=cls,
-            package=package,
-            module=module,
-        )
+        with _registry_lock:
+            _registry[name] = ComponentRegistration(
+                name=name,
+                component_class=cls,
+                package=package,
+                module=module,
+            )
         return cls
 
     return decorator
@@ -61,22 +64,26 @@ def register_component(
 
 def get_component(name: str) -> ComponentRegistration | None:
     """Get a registered component by name."""
-    return _registry.get(name)
+    with _registry_lock:
+        return _registry.get(name)
 
 
 def list_components() -> list[str]:
     """List all registered component names."""
-    return list(_registry.keys())
+    with _registry_lock:
+        return list(_registry.keys())
 
 
 def get_component_packages() -> dict[str, str]:
     """Get mapping of component names to packages."""
-    return {name: reg.package for name, reg in _registry.items() if reg.package}
+    with _registry_lock:
+        return {name: reg.package for name, reg in _registry.items() if reg.package}
 
 
 def clear_registry() -> None:
     """Clear the component registry. Useful for testing."""
-    _registry.clear()
+    with _registry_lock:
+        _registry.clear()
 
 
 class ReactComponent(Component):
@@ -103,8 +110,17 @@ class ReactComponent(Component):
         events: dict[str, Any] | None = None,
         id: str | None = None,
         class_name: str = "",
+        style: dict[str, Any] | None = None,
+        parent_style: dict[str, Any] | None = None,
+        extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, class_name=class_name)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self._props = props or {}
         self._events = events or {}
 
@@ -115,10 +131,7 @@ class ReactComponent(Component):
             if callback is not None:
                 # Convert camelCase to snake_case (e.g., onClick -> on_click)
                 snake_name = self._camel_to_snake(event_name)
-                if hasattr(callback, "serialize"):
-                    serialized_events[snake_name] = callback.serialize()
-                else:
-                    serialized_events[snake_name] = callback
+                serialized_events[snake_name] = serialize_action(callback)
 
         return {
             "type": self.component_type,
@@ -127,6 +140,7 @@ class ReactComponent(Component):
                 **self._props,
                 **serialized_events,
                 "class_name": self.class_name,
+                **self._serialize_extra_props(),
             },
             "children": self._render_children(),
         }

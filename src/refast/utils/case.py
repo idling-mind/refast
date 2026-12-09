@@ -16,6 +16,7 @@ conversions happen automatically at the frontend boundary.
 """
 
 import re
+from collections.abc import Callable
 from typing import Any
 
 
@@ -53,8 +54,9 @@ def snake_to_camel(snake_str: str) -> str:
         return snake_str
 
     components = rest.split("_")
-    # First component stays lowercase, rest get title-cased
-    result = components[0] + "".join(x.title() for x in components[1:] if x)
+    # First component stays lowercase; subsequent components capitalize only the
+    # leading character so letters after digits (e.g. "item_2d" -> "item2d") stay lowercase.
+    result = components[0] + "".join(x[0].upper() + x[1:] for x in components[1:] if x)
     return prefix + result
 
 
@@ -94,6 +96,7 @@ def convert_keys_to_camel(
     data: dict[str, Any],
     recursive: bool = True,
     exclude_keys: set[str] | None = None,
+    max_depth: int = 100,
 ) -> dict[str, Any]:
     """
     Convert all dictionary keys from snake_case to camelCase.
@@ -102,6 +105,7 @@ def convert_keys_to_camel(
         data: Dictionary with snake_case keys
         recursive: If True, recursively convert nested dictionaries and lists
         exclude_keys: Set of keys to skip conversion for
+        max_depth: Maximum nesting depth before stopping recursion
 
     Returns:
         New dictionary with camelCase keys
@@ -113,13 +117,22 @@ def convert_keys_to_camel(
         {'nested': {'innerKey': 1}}
     """
     exclude = exclude_keys or set()
+    seen: set[int] = {id(data)}
     result = {}
 
     for key, value in data.items():
         new_key = key if key in exclude else snake_to_camel(key)
 
         if recursive:
-            value = _convert_value_keys(value, snake_to_camel, True, exclude)
+            value = _convert_value_keys(
+                value,
+                snake_to_camel,
+                True,
+                exclude,
+                max_depth=max_depth,
+                _depth=1,
+                _seen=seen,
+            )
 
         result[new_key] = value
 
@@ -130,6 +143,7 @@ def convert_keys_to_snake(
     data: dict[str, Any],
     recursive: bool = True,
     exclude_keys: set[str] | None = None,
+    max_depth: int = 100,
 ) -> dict[str, Any]:
     """
     Convert all dictionary keys from camelCase to snake_case.
@@ -138,6 +152,7 @@ def convert_keys_to_snake(
         data: Dictionary with camelCase keys
         recursive: If True, recursively convert nested dictionaries and lists
         exclude_keys: Set of keys to skip conversion for
+        max_depth: Maximum nesting depth before stopping recursion
 
     Returns:
         New dictionary with snake_case keys
@@ -149,13 +164,22 @@ def convert_keys_to_snake(
         {'nested': {'inner_key': 1}}
     """
     exclude = exclude_keys or set()
+    seen: set[int] = {id(data)}
     result = {}
 
     for key, value in data.items():
         new_key = key if key in exclude else camel_to_snake(key)
 
         if recursive:
-            value = _convert_value_keys(value, camel_to_snake, True, exclude)
+            value = _convert_value_keys(
+                value,
+                camel_to_snake,
+                True,
+                exclude,
+                max_depth=max_depth,
+                _depth=1,
+                _seen=seen,
+            )
 
         result[new_key] = value
 
@@ -164,32 +188,75 @@ def convert_keys_to_snake(
 
 def _convert_value_keys(
     value: Any,
-    converter: callable,
+    converter: Callable[[str], str],
     recursive: bool,
     exclude_keys: set[str],
+    max_depth: int = 100,
+    _depth: int = 0,
+    _seen: set[int] | None = None,
 ) -> Any:
     """
-    Recursively convert keys in nested structures.
+    Recursively convert keys in nested structures with cycle and depth guards.
 
     Args:
         value: The value to process
         converter: The key conversion function to use
         recursive: Whether to process nested structures
         exclude_keys: Keys to exclude from conversion
+        max_depth: Maximum nesting depth before returning *value* unmodified
 
     Returns:
         The value with converted keys (if applicable)
     """
+    if _depth >= max_depth:
+        return value
+
+    if _seen is None:
+        _seen = set()
+
     if isinstance(value, dict):
-        result = {}
-        for k, v in value.items():
-            new_key = k if k in exclude_keys else converter(k)
-            if recursive:
-                v = _convert_value_keys(v, converter, True, exclude_keys)
-            result[new_key] = v
-        return result
+        obj_id = id(value)
+        if obj_id in _seen:
+            return value
+        _seen.add(obj_id)
+        try:
+            result = {}
+            for k, v in value.items():
+                new_key = k if k in exclude_keys else converter(k)
+                if recursive:
+                    v = _convert_value_keys(
+                        v,
+                        converter,
+                        True,
+                        exclude_keys,
+                        max_depth=max_depth,
+                        _depth=_depth + 1,
+                        _seen=_seen,
+                    )
+                result[new_key] = v
+            return result
+        finally:
+            _seen.discard(obj_id)
     elif isinstance(value, list):
-        return [_convert_value_keys(item, converter, recursive, exclude_keys) for item in value]
+        obj_id = id(value)
+        if obj_id in _seen:
+            return value
+        _seen.add(obj_id)
+        try:
+            return [
+                _convert_value_keys(
+                    item,
+                    converter,
+                    recursive,
+                    exclude_keys,
+                    max_depth=max_depth,
+                    _depth=_depth + 1,
+                    _seen=_seen,
+                )
+                for item in value
+            ]
+        finally:
+            _seen.discard(obj_id)
     else:
         return value
 

@@ -25,6 +25,7 @@
 
 import { refastBus } from './eventBus';
 import { propStore } from '../state/PropStore';
+import { isSafeObjectKey } from './index';
 
 /**
  * Shape of a serialized callback reference passed as a bound arg.
@@ -82,7 +83,12 @@ export interface RefastJsHelper {
  */
 export const refastJsHelper: RefastJsHelper = {
   invoke(callback: SerializedCallback, data: Record<string, unknown> = {}) {
-    if (!callback || !callback.callbackId) {
+    if (
+      !callback ||
+      typeof callback !== 'object' ||
+      typeof callback.callbackId !== 'string' ||
+      !callback.callbackId
+    ) {
       console.warn('[Refast] refast.invoke() called with invalid callback:', callback);
       return;
     }
@@ -98,6 +104,7 @@ export const refastJsHelper: RefastJsHelper = {
   },
 
   getProp(key: string): unknown {
+    if (!isSafeObjectKey(key)) return undefined;
     return propStore.get(key);
   },
 };

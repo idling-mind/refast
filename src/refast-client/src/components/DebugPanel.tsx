@@ -1,6 +1,28 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { refastBus } from '../utils/eventBus';
 import { useEventManager } from '../events/EventManager';
+
+const DEFAULT_MAX_JSON_DEPTH = 10;
+
+/**
+ * Cycle-safe JSON stringifier for debug search filtering.
+ */
+function safeStringify(value: unknown): string {
+  const seen = new WeakSet<object>();
+  try {
+    return JSON.stringify(value, (_key, val: unknown) => {
+      if (val !== null && typeof val === 'object') {
+        if (seen.has(val)) {
+          return '[Circular]';
+        }
+        seen.add(val);
+      }
+      return val;
+    }) ?? '';
+  } catch {
+    return String(value);
+  }
+}
 
 interface DebugMessage {
   direction: 'in' | 'out';
@@ -17,8 +39,21 @@ interface DebugError {
   id: string;
 }
 
-// Helper component to display formatted JSON payloads with toggle collapse
-function JsonValue({ value, depth = 0 }: { value: any; depth?: number }) {
+// Helper component to display formatted JSON payloads with toggle collapse,
+// maxDepth guard, and cycle protection.
+export function JsonValue({
+  value,
+  depth = 0,
+  maxDepth = DEFAULT_MAX_JSON_DEPTH,
+  ancestors,
+  seen,
+}: {
+  value: any;
+  depth?: number;
+  maxDepth?: number;
+  ancestors?: Set<object>;
+  seen?: WeakSet<object>;
+}) {
   const [isExpanded, setIsExpanded] = useState(depth < 2);
 
   if (value === null) return <span className="text-gray-400">null</span>;
@@ -36,31 +71,52 @@ function JsonValue({ value, depth = 0 }: { value: any; depth?: number }) {
     return <span className="text-emerald-500 font-mono">"{value}"</span>;
   }
 
-  if (Array.isArray(value)) {
-    if (value.length === 0) return <span className="text-gray-400">[]</span>;
-    return (
-      <span className="font-mono">
-        <button
-          onClick={() => setIsExpanded(!isExpanded)}
-          className="text-indigo-400 hover:text-indigo-300 font-bold focus:outline-none"
-        >
-          {isExpanded ? '▼' : '▶'} Array[{value.length}]
-        </button>
-        {isExpanded && (
-          <div className="pl-4 border-l border-zinc-700/50 my-1">
-            {value.map((val, idx) => (
-              <div key={idx} className="flex py-0.5">
-                <span className="text-zinc-500 mr-2">{idx}:</span>
-                <JsonValue value={val} depth={depth + 1} />
-              </div>
-            ))}
-          </div>
-        )}
-      </span>
-    );
-  }
-
   if (typeof value === 'object') {
+    if (ancestors?.has(value) || seen?.has(value)) {
+      return <span className="text-amber-400 font-mono italic">[Circular]</span>;
+    }
+
+    if (depth >= maxDepth) {
+      return (
+        <span className="text-zinc-500 font-mono italic">
+          {Array.isArray(value) ? `[Array(${value.length}) max depth]` : '[Object max depth]'}
+        </span>
+      );
+    }
+
+    const nextAncestors = new Set(ancestors);
+    nextAncestors.add(value);
+
+    if (Array.isArray(value)) {
+      if (value.length === 0) return <span className="text-gray-400">[]</span>;
+      return (
+        <span className="font-mono">
+          <button
+            onClick={() => setIsExpanded(!isExpanded)}
+            className="text-indigo-400 hover:text-indigo-300 font-bold focus:outline-none"
+          >
+            {isExpanded ? '▼' : '▶'} Array[{value.length}]
+          </button>
+          {isExpanded && (
+            <div className="pl-4 border-l border-zinc-700/50 my-1">
+              {value.map((val, idx) => (
+                <div key={idx} className="flex py-0.5">
+                  <span className="text-zinc-500 mr-2">{idx}:</span>
+                  <JsonValue
+                    value={val}
+                    depth={depth + 1}
+                    maxDepth={maxDepth}
+                    ancestors={nextAncestors}
+                    seen={seen}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+        </span>
+      );
+    }
+
     const keys = Object.keys(value);
     if (keys.length === 0) return <span className="text-gray-400">{"{}"}</span>;
     return (
@@ -76,7 +132,13 @@ function JsonValue({ value, depth = 0 }: { value: any; depth?: number }) {
             {keys.map((key) => (
               <div key={key} className="flex py-0.5">
                 <span className="text-purple-400 mr-2 font-medium">{key}:</span>
-                <JsonValue value={value[key]} depth={depth + 1} />
+                <JsonValue
+                  value={value[key]}
+                  depth={depth + 1}
+                  maxDepth={maxDepth}
+                  ancestors={nextAncestors}
+                  seen={seen}
+                />
               </div>
             ))}
           </div>
@@ -108,6 +170,8 @@ export default function DebugPanel() {
   const isDragging = useRef(false);
   const dragStart = useRef({ x: 0, y: 0 });
   const btnStart = useRef({ x: 0, y: 0 });
+  const pulseTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeDragCleanupRef = useRef<(() => void) | null>(null);
 
   // Listen to messages and errors
   useEffect(() => {
@@ -139,15 +203,33 @@ export default function DebugPanel() {
         return list.slice(0, 50);
       });
 
-      // UI Indicator
+      // UI Indicator (clear any previous pulse timer to prevent leaks/overlap)
       setNewErrorCount((c) => c + 1);
       setPulseError(true);
-      setTimeout(() => setPulseError(false), 1500);
+      if (pulseTimeoutRef.current !== null) {
+        clearTimeout(pulseTimeoutRef.current);
+      }
+      pulseTimeoutRef.current = setTimeout(() => {
+        pulseTimeoutRef.current = null;
+        setPulseError(false);
+      }, 1500);
     });
 
     return () => {
       unsubMessage();
       unsubError();
+      if (pulseTimeoutRef.current !== null) {
+        clearTimeout(pulseTimeoutRef.current);
+        pulseTimeoutRef.current = null;
+      }
+    };
+  }, []);
+
+  // Ensure any active drag listeners on document are removed on unmount
+  useEffect(() => {
+    return () => {
+      activeDragCleanupRef.current?.();
+      activeDragCleanupRef.current = null;
     };
   }, []);
 
@@ -158,38 +240,46 @@ export default function DebugPanel() {
     }
   }, [isOpen, activeTab]);
 
-  // Drag handlers for the floating button
-  const handleMouseDown = (e: React.MouseEvent) => {
+  // Drag handlers for the floating button (stable refs + guaranteed unmount cleanup)
+  const handleMouseDown = useCallback((e: React.MouseEvent) => {
     // Only drag with left click
     if (e.button !== 0) return;
+
+    // Clean up any stale listeners before attaching new ones
+    activeDragCleanupRef.current?.();
+
     isDragging.current = false;
     dragStart.current = { x: e.clientX, y: e.clientY };
     btnStart.current = { ...btnPosition };
 
-    document.addEventListener('mousemove', handleMouseMove);
-    document.addEventListener('mouseup', handleMouseUp);
-  };
+    const onMouseMove = (moveEvent: MouseEvent) => {
+      const deltaX = dragStart.current.x - moveEvent.clientX;
+      const deltaY = dragStart.current.y - moveEvent.clientY;
 
-  const handleMouseMove = (e: MouseEvent) => {
-    const deltaX = dragStart.current.x - e.clientX;
-    const deltaY = dragStart.current.y - e.clientY;
-    
-    // Set dragging threshold (5px)
-    if (Math.hypot(deltaX, deltaY) > 5) {
-      isDragging.current = true;
-    }
+      // Set dragging threshold (5px)
+      if (Math.hypot(deltaX, deltaY) > 5) {
+        isDragging.current = true;
+      }
 
-    if (isDragging.current) {
-      const newX = Math.max(12, Math.min(window.innerWidth - 70, btnStart.current.x + deltaX));
-      const newY = Math.max(12, Math.min(window.innerHeight - 70, btnStart.current.y + deltaY));
-      setBtnPosition({ x: newX, y: newY });
-    }
-  };
+      if (isDragging.current) {
+        const newX = Math.max(12, Math.min(window.innerWidth - 70, btnStart.current.x + deltaX));
+        const newY = Math.max(12, Math.min(window.innerHeight - 70, btnStart.current.y + deltaY));
+        setBtnPosition({ x: newX, y: newY });
+      }
+    };
 
-  const handleMouseUp = () => {
-    document.removeEventListener('mousemove', handleMouseMove);
-    document.removeEventListener('mouseup', handleMouseUp);
-  };
+    const cleanup = () => {
+      document.removeEventListener('mousemove', onMouseMove);
+      document.removeEventListener('mouseup', cleanup);
+      if (activeDragCleanupRef.current === cleanup) {
+        activeDragCleanupRef.current = null;
+      }
+    };
+
+    activeDragCleanupRef.current = cleanup;
+    document.addEventListener('mousemove', onMouseMove);
+    document.addEventListener('mouseup', cleanup);
+  }, [btnPosition]);
 
   const handleButtonClick = () => {
     if (!isDragging.current) {
@@ -205,13 +295,13 @@ export default function DebugPanel() {
     }
   };
 
-  // Filters
+  // Filters (cycle-safe stringify)
   const filteredMessages = useMemo(() => {
     if (!wsSearch) return messages;
     const searchLower = wsSearch.toLowerCase();
     return messages.filter((m) => {
       const typeStr = String(m.message?.type || '').toLowerCase();
-      const contentStr = JSON.stringify(m.message).toLowerCase();
+      const contentStr = safeStringify(m.message).toLowerCase();
       return typeStr.includes(searchLower) || contentStr.includes(searchLower);
     });
   }, [messages, wsSearch]);
@@ -222,7 +312,7 @@ export default function DebugPanel() {
     return errors.filter((e) => {
       const typeStr = e.type.toLowerCase();
       const messageStr = e.message.toLowerCase();
-      const detailStr = JSON.stringify(e.details || '').toLowerCase();
+      const detailStr = safeStringify(e.details || '').toLowerCase();
       return typeStr.includes(searchLower) || messageStr.includes(searchLower) || detailStr.includes(searchLower);
     });
   }, [errors, errorSearch]);

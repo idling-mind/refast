@@ -362,4 +362,37 @@ describe('ComponentRegistry – singleton integration', () => {
     // At minimum: ~80 eager + all lazy chunk components
     expect(all.length).toBeGreaterThan(100);
   });
+
+  it('LOW-01: evicts failed chunk promises on rejection so lazy chunks can retry after transient errors', async () => {
+    const { ComponentRegistry } = await import('../registry');
+    const freshRegistry = new ComponentRegistry();
+
+    let attempts = 0;
+    const flakyLoader = vi.fn(async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw new Error('Transient network failure');
+      }
+      return { DummyA };
+    });
+
+    freshRegistry.registerLazyChunk({
+      name: 'flakyChunk',
+      componentNames: ['DummyA'],
+      loader: flakyLoader,
+    });
+
+    // First attempt fails
+    await expect(freshRegistry.preloadChunk('flakyChunk')).rejects.toThrow(
+      'Transient network failure'
+    );
+    expect(flakyLoader).toHaveBeenCalledTimes(1);
+    expect(freshRegistry.isLazy('DummyA')).toBe(true);
+
+    // Second attempt retries instead of reusing cached rejected promise
+    await expect(freshRegistry.preloadChunk('flakyChunk')).resolves.toBeUndefined();
+    expect(flakyLoader).toHaveBeenCalledTimes(2);
+    expect(freshRegistry.isLazy('DummyA')).toBe(false);
+    expect(freshRegistry.get('DummyA')).toBe(DummyA);
+  });
 });

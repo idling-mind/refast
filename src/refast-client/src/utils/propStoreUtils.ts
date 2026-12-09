@@ -8,6 +8,7 @@
  *   input → propStoreUtils (ok)
  */
 import { propStore, PropStoreInterface } from '../state/PropStore';
+import { isSafeObjectKey } from './index';
 
 /**
  * Apply a save_prop directive to store event data in the prop store immediately.
@@ -23,10 +24,15 @@ export function applySaveProp(
   store: PropStoreInterface = propStore,
 ): void {
   if (typeof saveProp === 'string') {
-    store.set(saveProp, eventData.value);
-  } else if (typeof saveProp === 'object') {
+    if (isSafeObjectKey(saveProp)) {
+      store.set(saveProp, eventData.value);
+    }
+  } else if (typeof saveProp === 'object' && saveProp !== null) {
     for (const [eventKey, storeKey] of Object.entries(saveProp)) {
-      if (eventKey in eventData) {
+      if (!isSafeObjectKey(eventKey) || !isSafeObjectKey(storeKey)) {
+        continue;
+      }
+      if (Object.prototype.hasOwnProperty.call(eventData, eventKey)) {
         store.set(storeKey, eventData[eventKey]);
       }
     }

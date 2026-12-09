@@ -2,7 +2,7 @@
 
 from typing import Any, Literal
 
-from refast.components.base import ChildrenType, Component, ComponentSize
+from refast.components.base import ChildrenType, Component, ComponentSize, serialize_action
 
 
 class Alert(Component):
@@ -60,7 +60,7 @@ class Alert(Component):
         }
 
         if self.on_dismiss:
-            props["on_dismiss"] = self.on_dismiss.serialize()
+            props["on_dismiss"] = serialize_action(self.on_dismiss)
 
         return {
             "type": self.component_type,
@@ -292,16 +292,26 @@ class ConnectionStatus(Component):
         self.js_on_reconnect = js_on_reconnect
         self.debounce_ms = debounce_ms
 
+    def _traversal_children(self) -> list[Component]:
+        """Include ``children_connected`` and ``children_disconnected`` in tree traversal."""
+        children = super()._traversal_children()
+        for attr in (self.children_connected, self.children_disconnected):
+            if isinstance(attr, Component):
+                children.append(attr)
+            elif isinstance(attr, (list, tuple)):
+                children.extend(c for c in attr if isinstance(c, Component))
+        return children
+
     def _render_child_list(self, children: ChildrenType) -> list[dict[str, Any] | str]:
         """Render a list of children to dicts."""
-        result = []
+        result: list[dict[str, Any] | str] = []
         if children is None:
             return result
         if isinstance(children, (str, Component)):
             children = [children]
         for child in children:
             if isinstance(child, Component):
-                result.append(child.render())
+                result.append(self._render_component(child))
             else:
                 result.append(str(child))
         return result
@@ -318,13 +328,13 @@ class ConnectionStatus(Component):
 
         # Serialize callbacks if present
         if self.on_disconnect:
-            props["on_disconnect"] = self.on_disconnect.serialize()
+            props["on_disconnect"] = serialize_action(self.on_disconnect)
         if self.on_reconnect:
-            props["on_reconnect"] = self.on_reconnect.serialize()
+            props["on_reconnect"] = serialize_action(self.on_reconnect)
         if self.js_on_disconnect:
-            props["js_on_disconnect"] = self.js_on_disconnect.serialize()
+            props["js_on_disconnect"] = serialize_action(self.js_on_disconnect)
         if self.js_on_reconnect:
-            props["js_on_reconnect"] = self.js_on_reconnect.serialize()
+            props["js_on_reconnect"] = serialize_action(self.js_on_reconnect)
 
         return {
             "type": self.component_type,

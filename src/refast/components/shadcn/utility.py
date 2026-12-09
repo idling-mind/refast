@@ -2,7 +2,8 @@
 
 from typing import Any, Literal
 
-from refast.components.base import ChildrenType, Component, ComponentSize
+from refast.components.base import ChildrenType, Component, ComponentSize, serialize_action
+from refast.utils.url import sanitize_url
 
 
 class Separator(Component):
@@ -318,7 +319,7 @@ class Collapsible(Component):
         if self.open is not None:
             props["open"] = self.open
         if self.on_open_change:
-            props["on_open_change"] = self.on_open_change.serialize()
+            props["on_open_change"] = serialize_action(self.on_open_change)
 
         return {
             "type": self.component_type,
@@ -647,7 +648,7 @@ class CarouselPrevious(Component):
             **self._serialize_extra_props(),
         }
         if self.on_click:
-            props["on_click"] = self.on_click.serialize()
+            props["on_click"] = serialize_action(self.on_click)
         return {
             "type": self.component_type,
             "id": self.id,
@@ -699,7 +700,7 @@ class CarouselNext(Component):
             **self._serialize_extra_props(),
         }
         if self.on_click:
-            props["on_click"] = self.on_click.serialize()
+            props["on_click"] = serialize_action(self.on_click)
         return {
             "type": self.component_type,
             "id": self.id,
@@ -768,7 +769,7 @@ class ResizablePanelGroup(Component):
         }
 
         if self.on_layout:
-            props["on_layout"] = self.on_layout.serialize()
+            props["on_layout"] = serialize_action(self.on_layout)
 
         return {
             "type": self.component_type,
@@ -856,11 +857,11 @@ class ResizablePanel(Component):
         }
 
         if self.on_collapse:
-            props["on_collapse"] = self.on_collapse.serialize()
+            props["on_collapse"] = serialize_action(self.on_collapse)
         if self.on_expand:
-            props["on_expand"] = self.on_expand.serialize()
+            props["on_expand"] = serialize_action(self.on_expand)
         if self.on_resize:
-            props["on_resize"] = self.on_resize.serialize()
+            props["on_resize"] = serialize_action(self.on_resize)
 
         return {
             "type": self.component_type,
@@ -1078,10 +1079,21 @@ class Empty(Component):
         self.description = description
         self.action = action
 
+    def _traversal_children(self) -> list[Component]:
+        """Include ``action`` in tree traversal when present."""
+        children = super()._traversal_children()
+        if isinstance(self.action, Component):
+            children.append(self.action)
+        return children
+
     def render(self) -> dict[str, Any]:
         children = []
-        if self.action:
-            children.append(self.action.render())
+        if self.action is not None:
+            children.append(
+                self._render_component(self.action)
+                if isinstance(self.action, Component)
+                else self.action
+            )
         return {
             "type": self.component_type,
             "id": self.id,
@@ -1271,7 +1283,7 @@ class ThemeSwitcher(Component):
                 "storage_key": self.storage_key,
                 "show_system_option": self.show_system_option,
                 "mode": self.mode,
-                "on_change": self.on_change.serialize() if self.on_change else None,
+                "on_change": serialize_action(self.on_change),
                 "variant": self.variant,
                 "size": self.size,
                 "class_name": self.class_name,
@@ -1317,7 +1329,8 @@ class Iframe(Component):
         title: str | None = None,
         name: str | None = None,
         allow: str | None = None,
-        sandbox: str | None = None,
+        sandbox: str | None = "allow-scripts",
+        allow_unsafe_srcdoc: bool = False,
         referrer_policy: str | None = None,
         loading: Literal["lazy", "eager"] = "lazy",
         width: int | str | None = None,
@@ -1335,12 +1348,18 @@ class Iframe(Component):
             parent_style=parent_style,
             extra_props=extra_props,
         )
+        if src is not None:
+            safe_src = sanitize_url(src, allow_mailto=False, allow_tel=False)
+            if safe_src is None or safe_src.startswith("//"):
+                raise ValueError(f"Unsafe or invalid Iframe src URL: {src!r}")
+            src = safe_src
         self.src = src
         self.srcdoc = srcdoc
         self.title = title
         self.name = name
         self.allow = allow
         self.sandbox = sandbox
+        self.allow_unsafe_srcdoc = allow_unsafe_srcdoc
         self.referrer_policy = referrer_policy
         self.loading = loading
         self.width = width
@@ -1357,6 +1376,7 @@ class Iframe(Component):
                 "name": self.name,
                 "allow": self.allow,
                 "sandbox": self.sandbox,
+                "allow_unsafe_srcdoc": self.allow_unsafe_srcdoc,
                 "referrer_policy": self.referrer_policy,
                 "loading": self.loading,
                 "width": self.width,

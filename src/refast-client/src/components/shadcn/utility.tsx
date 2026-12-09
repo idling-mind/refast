@@ -1,6 +1,6 @@
 /**
  * Utility Components using Radix UI primitives
- * Separator, AspectRatio, ScrollArea, Collapsible, Carousel, Resizable, InputOTP
+ * Separator, AspectRatio, ScrollArea, Collapsible, Carousel, Resizable
  */
 
 import * as React from 'react';
@@ -12,7 +12,7 @@ import * as ResizablePrimitive from "react-resizable-panels";
 import type { ImperativePanelHandle } from "react-resizable-panels";
 import { GripVertical } from "lucide-react";
 import useEmblaCarousel from 'embla-carousel-react';
-import { cn, type ComponentSize, getIconSize } from '../../utils';
+import { cn, sanitizeUrl, type ComponentSize, getIconSize } from '../../utils';
 import type { BaseProps, ChildrenProp } from './types';
 
 // ============================================================================
@@ -342,7 +342,8 @@ export function Carousel({
     api.on('reInit', onSelect);
     api.on('select', onSelect);
     return () => {
-      api?.off('select', onSelect);
+      api.off('reInit', onSelect);
+      api.off('select', onSelect);
     };
   }, [api, onSelect]);
 
@@ -631,194 +632,6 @@ export function ResizableHandle({
 }
 
 // ============================================================================
-// InputOTP
-// ============================================================================
-
-export interface InputOTPProps {
-  className?: string;
-  maxLength?: number;
-  value?: string;
-  onChange?: (value: string) => void;
-  disabled?: boolean;
-  pattern?: string;
-  autoFocus?: boolean;
-}
-
-export function InputOTP({
-  maxLength = 6,
-  value = '',
-  onChange,
-  disabled,
-  pattern = '^[0-9]+$',
-  autoFocus,
-  className,
-}: InputOTPProps) {
-  const inputRefs = React.useRef<(HTMLInputElement | null)[]>([]);
-  const [values, setValues] = React.useState<string[]>(
-    value.split('').concat(Array(maxLength - value.length).fill(''))
-  );
-
-  const handleChange = (index: number, newValue: string) => {
-    const regex = new RegExp(pattern);
-    if (newValue && !regex.test(newValue)) return;
-
-    const newValues = [...values];
-    newValues[index] = newValue.slice(-1);
-    setValues(newValues);
-
-    const combinedValue = newValues.join('');
-    onChange?.(combinedValue);
-
-    // Move to next input
-    if (newValue && index < maxLength - 1) {
-      inputRefs.current[index + 1]?.focus();
-    }
-  };
-
-  const handleKeyDown = (index: number, e: React.KeyboardEvent) => {
-    if (e.key === 'Backspace' && !values[index] && index > 0) {
-      inputRefs.current[index - 1]?.focus();
-    }
-    if (e.key === 'ArrowLeft' && index > 0) {
-      inputRefs.current[index - 1]?.focus();
-    }
-    if (e.key === 'ArrowRight' && index < maxLength - 1) {
-      inputRefs.current[index + 1]?.focus();
-    }
-  };
-
-  const handlePaste = (e: React.ClipboardEvent) => {
-    e.preventDefault();
-    const pastedData = e.clipboardData.getData('text').slice(0, maxLength);
-    const regex = new RegExp(pattern);
-    
-    if (regex.test(pastedData)) {
-      const newValues = pastedData
-        .split('')
-        .concat(Array(maxLength - pastedData.length).fill(''));
-      setValues(newValues);
-      onChange?.(pastedData);
-      inputRefs.current[Math.min(pastedData.length, maxLength - 1)]?.focus();
-    }
-  };
-
-  return (
-    <div
-      className={cn('flex items-center gap-2', className)}
-    >
-      {Array.from({ length: maxLength }).map((_, index) => (
-        <React.Fragment key={index}>
-          <input
-            ref={el => {
-              (inputRefs.current[index] = el);
-            }}
-            type="text"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            disabled={disabled}
-            autoFocus={autoFocus && index === 0}
-            value={values[index]}
-            onChange={(e) => handleChange(index, e.target.value)}
-            onKeyDown={(e) => handleKeyDown(index, e)}
-            onPaste={handlePaste}
-            className={cn(
-              'h-10 w-10 text-center text-sm font-medium',
-              'rounded-md border border-input bg-background',
-              'ring-offset-background transition-all',
-              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
-              'disabled:cursor-not-allowed disabled:opacity-50'
-            )}
-          />
-          {index === 2 && maxLength > 3 && (
-            <div className="text-muted-foreground">-</div>
-          )}
-        </React.Fragment>
-      ))}
-    </div>
-  );
-}
-
-export interface InputOTPGroupProps extends BaseProps, ChildrenProp {}
-
-export function InputOTPGroup({
-  className,
-  children,
-  ...props
-}: InputOTPGroupProps) {
-  return (
-    <div className={cn('flex items-center', className)} {...props}>
-      {children}
-    </div>
-  );
-}
-
-export interface InputOTPSlotProps extends BaseProps {
-  index: number;
-  char?: string;
-  hasFakeCaret?: boolean;
-  isActive?: boolean;
-}
-
-export function InputOTPSlot({
-  index,
-  char,
-  hasFakeCaret,
-  isActive,
-  className,
-  ...props
-}: InputOTPSlotProps) {
-  return (
-    <div
-      className={cn(
-        'relative flex h-10 w-10 items-center justify-center',
-        'border-y border-r border-input text-sm transition-all',
-        'first:rounded-l-md first:border-l last:rounded-r-md',
-        isActive && 'z-10 ring-2 ring-ring ring-offset-background',
-        className
-      )}
-      {...props}
-    >
-      {char}
-      {hasFakeCaret && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <div className="h-4 w-px animate-caret-blink bg-foreground duration-1000" />
-        </div>
-      )}
-    </div>
-  );
-}
-
-export interface InputOTPSeparatorProps extends BaseProps {}
-
-export function InputOTPSeparator({
-  className,
-  ...props
-}: InputOTPSeparatorProps) {
-  return (
-    <div
-      role="separator"
-      className={cn('flex items-center text-muted-foreground', className)}
-      {...props}
-    >
-      <svg
-        xmlns="http://www.w3.org/2000/svg"
-        width="24"
-        height="24"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        className="h-4 w-4"
-      >
-        <circle cx="12" cy="12" r="1" />
-      </svg>
-    </div>
-  );
-}
-
-// ============================================================================
 // ThemeSwitcher
 // ============================================================================
 
@@ -934,8 +747,36 @@ function MonitorIcon({ className, size = 16 }: ThemeIconProps) {
  * Get the effective theme based on system preference
  */
 function getSystemTheme(): 'light' | 'dark' {
-  if (typeof window === 'undefined') return 'light';
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return 'light';
+  try {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  } catch {
+    return 'light';
+  }
+}
+
+/**
+ * Safely read from localStorage without throwing in sandboxed iframes or strict privacy modes.
+ */
+function safeStorageGet(key: string): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Safely write to localStorage without throwing in sandboxed iframes or strict privacy modes.
+ */
+function safeStorageSet(key: string, value: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Storage unavailable (sandboxed iframe, private browsing, quota exceeded)
+  }
 }
 
 /**
@@ -963,12 +804,9 @@ export function ThemeSwitcher({
   ...props
 }: ThemeSwitcherProps) {
   const [theme, setThemeState] = React.useState<Theme>(() => {
-    // Try to get from localStorage
-    if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem(storageKey) as Theme | null;
-      if (stored && ['light', 'dark', 'system'].includes(stored)) {
-        return stored;
-      }
+    const stored = safeStorageGet(storageKey) as Theme | null;
+    if (stored && ['light', 'dark', 'system'].includes(stored)) {
+      return stored;
     }
     return defaultTheme;
   });
@@ -977,6 +815,8 @@ export function ThemeSwitcher({
   const [isOpen, setIsOpen] = React.useState(false);
   const [dropdownSide, setDropdownSide] = React.useState<DropdownSide>('bottom');
   const containerRef = React.useRef<HTMLDivElement>(null);
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
+  const menuRef = React.useRef<HTMLDivElement>(null);
 
   // Apply theme on mount and when theme changes
   React.useEffect(() => {
@@ -986,7 +826,7 @@ export function ThemeSwitcher({
 
   // Listen for system theme changes
   React.useEffect(() => {
-    if (theme !== 'system') return;
+    if (theme !== 'system' || typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
 
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
     const handleChange = () => applyTheme('system');
@@ -1002,21 +842,53 @@ export function ThemeSwitcher({
       setDropdownSide(resolveDropdownSide(containerRef.current, 220));
     };
 
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setIsOpen(false);
+        triggerRef.current?.focus();
+        return;
+      }
+
+      if (!menuRef.current) return;
+      const items = Array.from(
+        menuRef.current.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+      );
+      if (items.length === 0) return;
+
+      const activeIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        const nextIdx = activeIdx < 0 ? 0 : (activeIdx + 1) % items.length;
+        items[nextIdx]?.focus();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        const prevIdx = activeIdx <= 0 ? items.length - 1 : activeIdx - 1;
+        items[prevIdx]?.focus();
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        items[0]?.focus();
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        items[items.length - 1]?.focus();
+      }
+    };
+
     updateDropdownSide();
     window.addEventListener('resize', updateDropdownSide);
     window.addEventListener('scroll', updateDropdownSide, true);
+    document.addEventListener('keydown', handleKeyDown);
 
     return () => {
       window.removeEventListener('resize', updateDropdownSide);
       window.removeEventListener('scroll', updateDropdownSide, true);
+      document.removeEventListener('keydown', handleKeyDown);
     };
   }, [isOpen, mode]);
 
   const setTheme = React.useCallback((newTheme: Theme) => {
     setThemeState(newTheme);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(storageKey, newTheme);
-    }
+    safeStorageSet(storageKey, newTheme);
     onChange?.(newTheme);
   }, [storageKey, onChange]);
 
@@ -1097,6 +969,7 @@ export function ThemeSwitcher({
   return (
     <div className={cn('relative', className)} {...props} ref={containerRef}>
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setIsOpen(!isOpen)}
         className={cn(
@@ -1126,6 +999,7 @@ export function ThemeSwitcher({
           />
           
           <div
+            ref={menuRef}
             className={cn(
               'absolute right-0 z-50 min-w-[8rem]',
               'rounded-md border bg-popover p-1 text-popover-foreground shadow-md',
@@ -1204,6 +1078,8 @@ export interface IframeProps extends BaseProps {
   name?: string;
   allow?: string;
   sandbox?: string;
+  /** Explicit opt-in required to render `srcdoc` when sandbox is empty/disabled or combines `allow-scripts` with `allow-same-origin`. */
+  allowUnsafeSrcdoc?: boolean;
   referrerPolicy?: React.HTMLAttributeReferrerPolicy;
   loading?: 'lazy' | 'eager';
   width?: string | number;
@@ -1220,6 +1096,7 @@ export function Iframe({
   name,
   allow,
   sandbox,
+  allowUnsafeSrcdoc = false,
   referrerPolicy,
   loading = 'lazy',
   width,
@@ -1234,16 +1111,48 @@ export function Iframe({
     ...style,
   };
 
+  // Default to a restrictive sandbox (`allow-scripts` only, opaque origin) when omitted.
+  const effectiveSandbox =
+    sandbox === undefined || sandbox === null ? 'allow-scripts' : sandbox;
+
+  const safeSrc = src
+    ? sanitizeUrl(src, {
+        allowExternal: true,
+        allowProtocolRelative: false,
+        allowMailto: false,
+        allowTel: false,
+        allowHash: false,
+        fallback: '',
+      }) || undefined
+    : undefined;
+
+  // Disallow `srcdoc` when sandbox is empty/disabled or combines allow-scripts + allow-same-origin
+  // unless explicitly opted in.
+  const sandboxTokens = new Set(
+    effectiveSandbox.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  );
+  const isSandboxEmpty = effectiveSandbox.trim() === '';
+  const combinesScriptsAndSameOrigin =
+    sandboxTokens.has('allow-scripts') && sandboxTokens.has('allow-same-origin');
+
+  let safeSrcdoc: string | undefined = srcdoc;
+  if (srcdoc !== undefined && !allowUnsafeSrcdoc && (isSandboxEmpty || combinesScriptsAndSameOrigin)) {
+    console.warn(
+      '[Refast] Blocked Iframe srcdoc because sandbox is empty or combines allow-scripts with allow-same-origin. Pass allowUnsafeSrcdoc to explicitly opt in.'
+    );
+    safeSrcdoc = undefined;
+  }
+
   return (
     <iframe
       id={id}
       className={cn('border-0', className)}
-      src={src}
-      srcDoc={srcdoc}
+      src={safeSrc}
+      srcDoc={safeSrcdoc}
       title={title}
       name={name}
       allow={allow}
-      sandbox={sandbox}
+      sandbox={effectiveSandbox}
       referrerPolicy={referrerPolicy}
       loading={loading}
       style={iframeStyle}
@@ -1278,10 +1187,6 @@ export const UtilityComponents = {
   ResizablePanelGroup,
   ResizablePanel,
   ResizableHandle,
-  InputOTP,
-  InputOTPGroup,
-  InputOTPSlot,
-  InputOTPSeparator,
   ThemeSwitcher,
   Toaster,
   Iframe,

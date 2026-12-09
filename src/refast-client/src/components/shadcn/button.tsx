@@ -274,14 +274,28 @@ export function ButtonGroupText({
   ref,
   ...props
 }: ButtonGroupTextProps) {
-  if (asChild && React.isValidElement(children)) {
-    return React.cloneElement(children, {
+  const childrenArray = React.Children.toArray(children);
+  const singleChild = childrenArray.length === 1 ? childrenArray[0] : null;
+
+  if (asChild && React.isValidElement(singleChild)) {
+    const childProps = singleChild.props as Record<string, unknown>;
+    const childTreeClassName =
+      childProps &&
+      'tree' in childProps &&
+      typeof childProps.tree === 'object' &&
+      childProps.tree !== null
+        ? ((childProps.tree as { props?: { class_name?: string; className?: string } }).props?.class_name ??
+           (childProps.tree as { props?: { class_name?: string; className?: string } }).props?.className)
+        : undefined;
+
+    return React.cloneElement(singleChild, {
       ...props,
-      'data-refast-id': dataRefastId,
+      ...(dataRefastId !== undefined ? { 'data-refast-id': dataRefastId } : {}),
       className: cn(
         'text-sm text-muted-foreground px-3 flex items-center justify-center',
         className,
-        (children.props as any).className
+        childProps.className as string | undefined,
+        childTreeClassName
       ),
     } as any);
   }

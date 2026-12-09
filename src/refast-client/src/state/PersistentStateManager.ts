@@ -8,6 +8,11 @@
 const STORAGE_PREFIX = 'refast:';
 const LOCAL_PREFIX = `${STORAGE_PREFIX}local:`;
 const SESSION_PREFIX = `${STORAGE_PREFIX}session:`;
+const FORBIDDEN_KEYS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
 
 /**
  * Store update operation from the backend.
@@ -29,55 +34,179 @@ export interface StoreData {
 }
 
 /**
- * Get all Refast-prefixed keys from a storage.
+ * Safely access a native browser Web Storage object (`localStorage` or `sessionStorage`).
+ * Returns `null` in sandboxed iframes, restricted privacy modes (`SecurityError`),
+ * or non-browser environments rather than throwing and bricking app boot.
  */
-function getRefastKeys(storage: Storage, prefix: string): string[] {
-  const keys: string[] = [];
-  for (let i = 0; i < storage.length; i++) {
-    const key = storage.key(i);
-    if (key && key.startsWith(prefix)) {
-      keys.push(key);
+function tryGetNativeStorage(storageType: 'local' | 'session'): Storage | null {
+  try {
+    if (typeof window === 'undefined') {
+      return null;
     }
+    const storage = storageType === 'local' ? window.localStorage : window.sessionStorage;
+    return storage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function getPrefix(storageType: 'local' | 'session'): string {
+  return storageType === 'local' ? LOCAL_PREFIX : SESSION_PREFIX;
+}
+
+/**
+ * Safely collect all Refast-prefixed keys from native Web Storage.
+ */
+function getNativeRefastKeys(storage: Storage, prefix: string): string[] {
+  const keys: string[] = [];
+  try {
+    const len = storage.length;
+    for (let i = 0; i < len; i++) {
+      try {
+        const key = storage.key(i);
+        if (key && key.startsWith(prefix)) {
+          keys.push(key);
+        }
+      } catch {
+        // Ignore per-key access errors
+      }
+    }
+  } catch {
+    // Ignore storage length/enumeration errors
   }
   return keys;
 }
 
 /**
- * Read all Refast data from a storage.
- */
-function readStorage(storage: Storage, prefix: string): Record<string, string> {
-  const data: Record<string, string> = {};
-  const keys = getRefastKeys(storage, prefix);
-
-  for (const fullKey of keys) {
-    const key = fullKey.substring(prefix.length);
-    const value = storage.getItem(fullKey);
-    if (value !== null) {
-      data[key] = value;
-    }
-  }
-
-  return data;
-}
-
-/**
- * Get the storage object and prefix for a storage type.
- */
-function getStorageInfo(storageType: 'local' | 'session'): { storage: Storage; prefix: string } {
-  if (storageType === 'local') {
-    return { storage: localStorage, prefix: LOCAL_PREFIX };
-  } else {
-    return { storage: sessionStorage, prefix: SESSION_PREFIX };
-  }
-}
-
-/**
  * PersistentStateManager handles syncing browser storage with the backend.
+ *
+ * All Web Storage operations are guarded with try/catch and transparently
+ * fall back to an in-memory Map when `localStorage` or `sessionStorage` is
+ * unavailable (e.g., sandboxed iframes, private browsing `SecurityError`, or
+ * `QuotaExceededError`).
  */
 export class PersistentStateManager {
   private websocket: WebSocket | null = null;
   private initialized = false;
   private onReadyCallback: (() => void) | null = null;
+  private memoryFallback: Record<'local' | 'session', Map<string, string>> = {
+    local: new Map(),
+    session: new Map(),
+  };
+
+  /**
+   * Read all Refast-prefixed entries from native storage + in-memory fallback.
+   */
+  private readStorage(storageType: 'local' | 'session'): Record<string, string> {
+    const prefix = getPrefix(storageType);
+    const data: Record<string, string> = {};
+    const nativeStorage = tryGetNativeStorage(storageType);
+
+    if (nativeStorage) {
+      const keys = getNativeRefastKeys(nativeStorage, prefix);
+      for (const fullKey of keys) {
+        const key = fullKey.substring(prefix.length);
+        if (FORBIDDEN_KEYS.has(key)) continue;
+        try {
+          const value = nativeStorage.getItem(fullKey);
+          if (value !== null) {
+            data[key] = value;
+          }
+        } catch {
+          // Ignore individual getItem failure
+        }
+      }
+    }
+
+    // Overlay in-memory fallback entries (e.g. written after QuotaExceededError or SecurityError)
+    this.memoryFallback[storageType].forEach((value, fullKey) => {
+      if (fullKey.startsWith(prefix)) {
+        const key = fullKey.substring(prefix.length);
+        if (!FORBIDDEN_KEYS.has(key)) {
+          data[key] = value;
+        }
+      }
+    });
+
+    return data;
+  }
+
+  /**
+   * Safely write a key to native storage, falling back to in-memory Map on error.
+   */
+  private safeSetItem(storageType: 'local' | 'session', fullKey: string, value: string): void {
+    const nativeStorage = tryGetNativeStorage(storageType);
+    if (nativeStorage) {
+      try {
+        nativeStorage.setItem(fullKey, value);
+        // Native succeeded; remove any stale fallback entry for this key
+        this.memoryFallback[storageType].delete(fullKey);
+        return;
+      } catch (error) {
+        console.warn(`[Refast] Failed to write to ${storageType}Storage; using in-memory fallback:`, error);
+      }
+    }
+    this.memoryFallback[storageType].set(fullKey, value);
+  }
+
+  /**
+   * Safely read a key from in-memory fallback or native storage.
+   */
+  private safeGetItem(storageType: 'local' | 'session', fullKey: string): string | null {
+    const fallback = this.memoryFallback[storageType];
+    if (fallback.has(fullKey)) {
+      return fallback.get(fullKey) ?? null;
+    }
+    const nativeStorage = tryGetNativeStorage(storageType);
+    if (nativeStorage) {
+      try {
+        return nativeStorage.getItem(fullKey);
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Safely remove a key from both in-memory fallback and native storage.
+   */
+  private safeRemoveItem(storageType: 'local' | 'session', fullKey: string): void {
+    this.memoryFallback[storageType].delete(fullKey);
+    const nativeStorage = tryGetNativeStorage(storageType);
+    if (nativeStorage) {
+      try {
+        nativeStorage.removeItem(fullKey);
+      } catch {
+        // Ignore removal failures in restricted storage contexts
+      }
+    }
+  }
+
+  /**
+   * Safely clear all Refast-prefixed keys from both in-memory fallback and native storage.
+   */
+  private safeClearPrefixed(storageType: 'local' | 'session'): void {
+    const prefix = getPrefix(storageType);
+    const fallback = this.memoryFallback[storageType];
+    for (const fullKey of Array.from(fallback.keys())) {
+      if (fullKey.startsWith(prefix)) {
+        fallback.delete(fullKey);
+      }
+    }
+
+    const nativeStorage = tryGetNativeStorage(storageType);
+    if (nativeStorage) {
+      const keys = getNativeRefastKeys(nativeStorage, prefix);
+      for (const fullKey of keys) {
+        try {
+          nativeStorage.removeItem(fullKey);
+        } catch {
+          // Ignore individual removeItem errors
+        }
+      }
+    }
+  }
 
   /**
    * Set the WebSocket connection to use for communication.
@@ -129,14 +258,18 @@ export class PersistentStateManager {
     }
 
     const data: StoreData = {
-      local: readStorage(localStorage, LOCAL_PREFIX),
-      session: readStorage(sessionStorage, SESSION_PREFIX),
+      local: this.readStorage('local'),
+      session: this.readStorage('session'),
     };
 
-    this.websocket.send(JSON.stringify({
-      type: 'store_sync',
-      data,
-    }));
+    try {
+      this.websocket.send(JSON.stringify({
+        type: 'store_sync',
+        data,
+      }));
+    } catch (error) {
+      console.error('[Refast] Failed to send store_sync:', error);
+    }
   }
 
   /**
@@ -152,18 +285,26 @@ export class PersistentStateManager {
     }
 
     const data: StoreData = {
-      local: readStorage(localStorage, LOCAL_PREFIX),
-      session: readStorage(sessionStorage, SESSION_PREFIX),
+      local: this.readStorage('local'),
+      session: this.readStorage('session'),
     };
 
-    // Include current path (with query string) so backend renders the correct page
-    this.websocket.send(JSON.stringify({
-      type: 'store_init',
-      data,
-      path: window.location.pathname + window.location.search,
-    }));
+    const path =
+      typeof window !== 'undefined' && window.location
+        ? window.location.pathname + window.location.search
+        : '/';
 
-    this.initialized = true;
+    try {
+      // Include current path (with query string) so backend renders the correct page
+      this.websocket.send(JSON.stringify({
+        type: 'store_init',
+        data,
+        path,
+      }));
+      this.initialized = true;
+    } catch (error) {
+      console.error('[Refast] Failed to send store_init:', error);
+    }
   }
 
   /**
@@ -179,34 +320,32 @@ export class PersistentStateManager {
    * Apply a single store update.
    */
   private applyUpdate(update: StoreUpdate): void {
-    const { storage, prefix } = getStorageInfo(update.storageType);
+    const prefix = getPrefix(update.storageType);
 
     switch (update.operation) {
       case 'set':
         if (update.key !== null && update.value !== undefined) {
+          if (FORBIDDEN_KEYS.has(update.key)) {
+            console.warn(`[Refast] PersistentStateManager blocked forbidden key: ${update.key}`);
+            return;
+          }
           // Serialize the value for storage
           // Primitives are stored as-is, objects/arrays as JSON
           const value = update.value;
-          if (typeof value === 'string') {
-            storage.setItem(`${prefix}${update.key}`, value);
-          } else {
-            storage.setItem(`${prefix}${update.key}`, JSON.stringify(value));
-          }
+          const serialized = typeof value === 'string' ? value : JSON.stringify(value);
+          this.safeSetItem(update.storageType, `${prefix}${update.key}`, serialized);
         }
         break;
 
       case 'delete':
         if (update.key !== null) {
-          storage.removeItem(`${prefix}${update.key}`);
+          this.safeRemoveItem(update.storageType, `${prefix}${update.key}`);
         }
         break;
 
       case 'clear':
         // Only clear Refast-prefixed keys
-        const keys = getRefastKeys(storage, prefix);
-        for (const key of keys) {
-          storage.removeItem(key);
-        }
+        this.safeClearPrefixed(update.storageType);
         break;
     }
   }
@@ -216,16 +355,18 @@ export class PersistentStateManager {
    * Useful for getting initial values before backend sync.
    */
   get(storageType: 'local' | 'session', key: string): string | null {
-    const { storage, prefix } = getStorageInfo(storageType);
-    return storage.getItem(`${prefix}${key}`);
+    if (FORBIDDEN_KEYS.has(key)) {
+      return null;
+    }
+    const prefix = getPrefix(storageType);
+    return this.safeGetItem(storageType, `${prefix}${key}`);
   }
 
   /**
    * Get all values from a storage type.
    */
   getAll(storageType: 'local' | 'session'): Record<string, string> {
-    const { storage, prefix } = getStorageInfo(storageType);
-    return readStorage(storage, prefix);
+    return this.readStorage(storageType);
   }
 
   /**

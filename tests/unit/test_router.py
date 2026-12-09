@@ -120,10 +120,10 @@ class TestRefastRouter:
         response = client.get("/ui/")
         assert 'id="refast-root"' in response.text
 
-    def test_api_page_handler_raises_when_page_returns_none(self):
-        """Test that page-render API rejects page functions returning None."""
+    def test_api_page_handler_handles_page_returning_none(self):
+        """Test that page-render API rejects page functions returning None cleanly."""
         app = FastAPI()
-        ui = RefastApp()
+        ui = RefastApp(debug=True)
 
         @ui.page("/")
         def home(ctx):
@@ -132,8 +132,25 @@ class TestRefastRouter:
         app.include_router(ui.router)
         client = TestClient(app)
 
+        response = client.get("/api/page", headers={"referer": "http://testserver/"})
+        assert response.status_code == 500
+        body = response.json()
+        assert "Page function 'home' for path '/' returned None" in body["error"]
+
+    @pytest.mark.asyncio
+    async def test_execute_page_func_raises_when_page_returns_none(self):
+        """Test _execute_page_func raises ValueError when page function returns None."""
+        from refast.context import Context
+
+        ui = RefastApp()
+        _ = ui.router
+
+        def home(ctx):
+            return None
+
+        ctx = Context(app=ui)
         with pytest.raises(ValueError, match="Page function 'home' for path '/' returned None"):
-            client.get("/api/page", headers={"referer": "http://testserver/"})
+            await ui._router._execute_page_func(home, ctx, "/")
 
     def test_active_contexts_property(self):
         """Test active_contexts property returns values from _websocket_contexts."""

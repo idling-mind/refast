@@ -5,7 +5,180 @@ from typing import Any, Literal
 
 from pydantic import validate_call
 
-from refast.components.base import ChildrenType, Component
+from refast.components.base import ChildrenType, Component, serialize_action
+from refast.utils.url import sanitize_url
+
+_FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_FENCE_CLOSE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*\r?\n?$")
+_TAG_START_RE = re.compile(r"<([A-Z][a-zA-Z0-9_]*)")
+_ATTR_RE = re.compile(r'([a-zA-Z0-9_-]+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+)))?')
+
+
+def _mask_markdown_code(content: str) -> tuple[str, dict[str, str]]:
+    """Replace fenced code blocks and inline code spans with unique placeholders."""
+    prefix = "\x00REFAST_CODE_"
+    while prefix in content:
+        prefix += "_"
+
+    masks: dict[str, str] = {}
+    counter = 0
+
+    def make_mask(raw: str) -> str:
+        nonlocal counter
+        token = f"{prefix}{counter}\x00"
+        counter += 1
+        masks[token] = raw
+        return token
+
+    # 1. Mask fenced code blocks (``` or ~~~)
+    lines = content.splitlines(keepends=True)
+    out_parts: list[str] = []
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    fence_buf: list[str] = []
+
+    for line in lines:
+        if not in_fence:
+            m = _FENCE_OPEN_RE.match(line.rstrip("\r\n"))
+            if m:
+                seq = m.group(1)
+                info = m.group(2)
+                if seq[0] == "`" and "`" in info:
+                    out_parts.append(line)
+                else:
+                    in_fence = True
+                    fence_char = seq[0]
+                    fence_len = len(seq)
+                    fence_buf = [line]
+            else:
+                out_parts.append(line)
+        else:
+            fence_buf.append(line)
+            cm = _FENCE_CLOSE_RE.match(line)
+            if cm and cm.group(1)[0] == fence_char and len(cm.group(1)) >= fence_len:
+                out_parts.append(make_mask("".join(fence_buf)))
+                in_fence = False
+                fence_buf = []
+
+    if in_fence and fence_buf:
+        out_parts.append(make_mask("".join(fence_buf)))
+
+    text = "".join(out_parts)
+
+    # 2. Mask inline code spans (`...`, ``...``, etc.)
+    result: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            result.append(text[i : i + 2])
+            i += 2
+            continue
+        if ch == "`":
+            run_end = i + 1
+            while run_end < n and text[run_end] == "`":
+                run_end += 1
+            tick_len = run_end - i
+
+            # Search forward for matching run of exact length `tick_len`
+            j = run_end
+            matched_end = -1
+            while j < n:
+                # Inline code spans cannot cross blank lines
+                if text[j] == "\n":
+                    k = j + 1
+                    while k < n and text[k] in (" ", "\t", "\r"):
+                        k += 1
+                    if k < n and text[k] == "\n":
+                        break
+                if text[j] == "`":
+                    c_end = j + 1
+                    while c_end < n and text[c_end] == "`":
+                        c_end += 1
+                    if c_end - j == tick_len:
+                        matched_end = c_end
+                        break
+                    j = c_end
+                else:
+                    j += 1
+
+            if matched_end != -1:
+                result.append(make_mask(text[i:matched_end]))
+                i = matched_end
+            else:
+                result.append(text[i:run_end])
+                i = run_end
+            continue
+
+        result.append(ch)
+        i += 1
+
+    return "".join(result), masks
+
+
+def _unmask_markdown_code(text: str, masks: dict[str, str]) -> str:
+    """Restore code placeholders produced by :func:`_mask_markdown_code`."""
+    if not masks:
+        return text
+    for token, raw in masks.items():
+        if token in text:
+            text = text.replace(token, raw)
+    return text
+
+
+def _scan_tags(content: str) -> list[tuple[int, int, str, str, bool]]:
+    """Scan PascalCase opening and self-closing tags with quote-aware '>' handling.
+
+    Returns a list of ``(tag_start, tag_end, tag_name, attrs_raw, is_self_closing)``.
+    """
+    tags: list[tuple[int, int, str, str, bool]] = []
+    pos = 0
+    length = len(content)
+
+    while pos < length:
+        m = _TAG_START_RE.search(content, pos)
+        if not m:
+            break
+        tag_start = m.start()
+        tag_name = m.group(1)
+        after_name = m.end()
+        if after_name >= length or content[after_name] not in (" ", "\t", "\n", "\r", "/", ">"):
+            pos = after_name
+            continue
+
+        i = after_name
+        quote: str | None = None
+        found = False
+        while i < length:
+            ch = content[i]
+            if quote is not None:
+                if ch == quote:
+                    quote = None
+            else:
+                if ch in ('"', "'"):
+                    quote = ch
+                elif ch == "/" and i + 1 < length and content[i + 1] == ">":
+                    tags.append((tag_start, i + 2, tag_name, content[after_name:i], True))
+                    pos = i + 2
+                    found = True
+                    break
+                elif ch == ">":
+                    tags.append((tag_start, i + 1, tag_name, content[after_name:i], False))
+                    pos = i + 1
+                    found = True
+                    break
+                elif ch == "<":
+                    pos = i
+                    found = True
+                    break
+            i += 1
+
+        if not found:
+            pos = after_name
+
+    return tags
 
 
 def _validate_and_call(callable_obj: Any, kwargs: dict[str, Any]) -> Any:
@@ -52,7 +225,6 @@ class Heading(Component):
         )
         self.text = text
         self.level = level
-        self.style = style
 
     def render(self) -> dict[str, Any]:
         return {
@@ -61,7 +233,6 @@ class Heading(Component):
             "props": {
                 "level": self.level,
                 "class_name": self.class_name,
-                "style": self.style,
                 **self._serialize_extra_props(),
             },
             "children": [self.text],
@@ -94,7 +265,6 @@ class Paragraph(Component):
         self.text = text
         self.lead = lead
         self.muted = muted
-        self.style = style
 
     def render(self) -> dict[str, Any]:
         return {
@@ -104,7 +274,6 @@ class Paragraph(Component):
                 "lead": self.lead,
                 "muted": self.muted,
                 "class_name": self.class_name,
-                "style": self.style,
                 **self._serialize_extra_props(),
             },
             "children": [self.text],
@@ -147,7 +316,6 @@ class Code(Component):
         self.show_line_numbers = show_line_numbers
         self.code = code
         self.language = language
-        self.style = style
         self.inline = inline
 
     def render(self) -> dict[str, Any]:
@@ -160,7 +328,6 @@ class Code(Component):
                 "show_line_numbers": self.show_line_numbers,
                 "class_name": self.class_name,
                 "code": self.code,
-                "style": self.style,
                 **self._serialize_extra_props(),
             },
             "children": [],
@@ -195,11 +362,10 @@ class Link(Component):
             extra_props=extra_props,
         )
         self.text = text
-        self.href = href
+        self.href = sanitize_url(href) or "#"
         self.variant = variant
         self.target = target
         self.external = external
-        self.style = style
         self.on_click = on_click
         if children is not None:
             self.add_children(children)
@@ -220,9 +386,8 @@ class Link(Component):
                 "variant": self.variant,
                 "target": self.target,
                 "external": self.external,
-                "on_click": self.on_click.serialize() if self.on_click else None,
+                "on_click": serialize_action(self.on_click),
                 "class_name": self.class_name,
-                "style": self.style,
                 **self._serialize_extra_props(),
             },
             "children": children,
@@ -273,6 +438,7 @@ class Markdown(Component):
         enable_latex: bool = False,
         custom_tags: dict[str, Callable[..., Component]] | None = None,
         custom_components: dict[str, Any] | None = None,
+        allowed_components: list[str] | None = None,
         id: str | None = None,
         class_name: str = "",
         style: dict[str, Any] | None = None,
@@ -290,45 +456,48 @@ class Markdown(Component):
         self.allow_html = allow_html
         self.enable_mermaid = enable_mermaid
         self.enable_latex = enable_latex
-        self.style = style
+        self.allowed_components = allowed_components
         self.custom_tags = custom_tags or {}
-        self.custom_components = dict(custom_components) if custom_components else {}
+        self._initial_custom_components = dict(custom_components) if custom_components else {}
+        self.custom_components = dict(self._initial_custom_components)
 
     def _parse_custom_tags(self) -> str:
+        # Reset per-render custom_components so repeated render() calls
+        # never accumulate stale entries
+        self.custom_components = dict(self._initial_custom_components)
         if not self.custom_tags:
             return self.content
 
-        content = self.content
-        tag_counts = {}
-
-        # Innermost first parsing loop
-        # We search for self-closing or container tags matching <[A-Z]
-        self_closing_rx = re.compile(r"<([A-Z][a-zA-Z0-9_]*)(?:\s+([^>]*?))?\s*\/>")
-        container_rx = re.compile(r"<([A-Z][a-zA-Z0-9_]*)(?:\s+([^>]*?))?\s*>(.*?)</\1>", re.DOTALL)
+        content, code_masks = _mask_markdown_code(self.content)
+        tag_counts: dict[str, int] = {}
 
         def parse_attributes(attrs_str: str) -> dict[str, Any]:
             if not attrs_str:
                 return {}
-            attr_rx = re.compile(
-                r'([a-zA-Z0-9_-]+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+)))?'
-            )
-            attrs = {}
-            for match in attr_rx.finditer(attrs_str):
+            attrs: dict[str, Any] = {}
+            for match in _ATTR_RE.finditer(attrs_str):
                 name = match.group(1)
                 val_group = match.group(0)
                 if "=" in val_group:
-                    val = match.group(2) or match.group(3) or match.group(4) or ""
+                    if match.group(2) is not None:
+                        val: Any = match.group(2)
+                    elif match.group(3) is not None:
+                        val = match.group(3)
+                    elif match.group(4) is not None:
+                        val = match.group(4)
+                    else:
+                        val = ""
                 else:
                     val = True
                 attrs[name] = val
             return attrs
 
         while True:
+            tags = _scan_tags(content)
             # 1. Try to find the first self-closing tag
-            match = self_closing_rx.search(content)
-            if match:
-                tag_name = match.group(1)
-                attrs_str = match.group(2)
+            self_closing_tag = next((t for t in tags if t[4]), None)
+            if self_closing_tag:
+                tag_start, tag_end, tag_name, attrs_str, _ = self_closing_tag
 
                 if tag_name in self.custom_tags:
                     attrs = parse_attributes(attrs_str)
@@ -338,35 +507,49 @@ class Markdown(Component):
                         comp_id = f"{tag_name}_{tag_counts[tag_name]}"
                         self.custom_components[comp_id] = instance
                         replacement = f"![{tag_name}](/refast-component/{comp_id})"
-                        content = content[: match.start()] + replacement + content[match.end() :]
+                        content = content[:tag_start] + replacement + content[tag_end:]
                     except Exception:
-                        # Validation failed (or other error), leave tag text
-                        # as is (mark temporarily)
-                        failed_marker = f"<__FAILED_SELF_{tag_name} {attrs_str or ''} />"
-                        content = content[: match.start()] + failed_marker + content[match.end() :]
+                        failed_marker = f"<__FAILED_SELF_{content[tag_start + 1 : tag_end]}"
+                        content = content[:tag_start] + failed_marker + content[tag_end:]
                 else:
-                    # Tag name not registered in custom_tags, leave it as is
-                    failed_marker = f"<__FAILED_SELF_{tag_name} {attrs_str or ''} />"
-                    content = content[: match.start()] + failed_marker + content[match.end() :]
+                    failed_marker = f"<__FAILED_SELF_{content[tag_start + 1 : tag_end]}"
+                    content = content[:tag_start] + failed_marker + content[tag_end:]
                 continue
 
             # 2. Try to find the first container tag with no nested un-processed tags.
-            # We iterate through container tag matches.
-            container_match = None
-            for m in container_rx.finditer(content):
-                inner_text = m.group(3)
-                # If inner_text contains '<[A-Z]', there is an inner un-processed tag. Skip for now.
-                # Note: we exclude '<__FAILED_' markers as they are already processed/failed.
-                # So we search for '<' followed by an uppercase letter: '<[A-Z]'
+            container_found = None
+            for tag_start, open_end, tag_name, attrs_str, is_self in tags:
+                if is_self:
+                    continue
+                close_rx = re.compile(rf"</{re.escape(tag_name)}\s*>")
+                close_match = close_rx.search(content, open_end)
+                if not close_match:
+                    continue
+                inner_text = content[open_end : close_match.start()]
                 if re.search(r"<[A-Z]", inner_text):
                     continue
-                container_match = m
+                container_found = (
+                    tag_start,
+                    open_end,
+                    close_match.start(),
+                    close_match.end(),
+                    tag_name,
+                    attrs_str,
+                    inner_text,
+                )
                 break
 
-            if container_match:
-                tag_name = container_match.group(1)
-                attrs_str = container_match.group(2)
-                inner_content = container_match.group(3)
+            if container_found:
+                (
+                    tag_start,
+                    open_end,
+                    close_start,
+                    close_end,
+                    tag_name,
+                    attrs_str,
+                    inner_content_masked,
+                ) = container_found
+                inner_content = _unmask_markdown_code(inner_content_masked, code_masks)
 
                 if tag_name in self.custom_tags:
                     attrs = parse_attributes(attrs_str)
@@ -390,7 +573,6 @@ class Markdown(Component):
 
                     try:
                         if param_name:
-                            # Try to pass inner_content wrapped as Markdown component
                             child_markdown = Markdown(
                                 content=inner_content,
                                 allow_html=self.allow_html,
@@ -398,14 +580,13 @@ class Markdown(Component):
                                 enable_latex=self.enable_latex,
                                 custom_tags=self.custom_tags,
                                 custom_components=self.custom_components,
+                                allowed_components=self.allowed_components,
                             )
                             attrs_with_child = dict(attrs)
                             attrs_with_child[param_name] = child_markdown
                             try:
                                 instance = _validate_and_call(callable_obj, attrs_with_child)
                             except Exception:
-                                # Fall back to passing raw inner_content as a
-                                # string (e.g. if type is strictly str)
                                 attrs_with_child[param_name] = inner_content
                                 instance = _validate_and_call(callable_obj, attrs_with_child)
                         else:
@@ -415,43 +596,31 @@ class Markdown(Component):
                         comp_id = f"{tag_name}_{tag_counts[tag_name]}"
                         self.custom_components[comp_id] = instance
                         replacement = f"![{tag_name}](/refast-component/{comp_id})"
-                        content = (
-                            content[: container_match.start()]
-                            + replacement
-                            + content[container_match.end() :]
-                        )
+                        content = content[:tag_start] + replacement + content[close_end:]
                     except Exception:
                         failed_marker = (
-                            f"<__FAILED_CONT_{tag_name} {attrs_str or ''}>"
-                            f"{inner_content}</__FAILED_CONT_{tag_name}>"
+                            f"<__FAILED_CONT_{content[tag_start + 1 : close_start]}"
+                            f"</__FAILED_CONT_{content[close_start + 2 : close_end]}"
                         )
-                        content = (
-                            content[: container_match.start()]
-                            + failed_marker
-                            + content[container_match.end() :]
-                        )
+                        content = content[:tag_start] + failed_marker + content[close_end:]
                 else:
                     failed_marker = (
-                        f"<__FAILED_CONT_{tag_name} {attrs_str or ''}>"
-                        f"{inner_content}</__FAILED_CONT_{tag_name}>"
+                        f"<__FAILED_CONT_{content[tag_start + 1 : close_start]}"
+                        f"</__FAILED_CONT_{content[close_start + 2 : close_end]}"
                     )
-                    content = (
-                        content[: container_match.start()]
-                        + failed_marker
-                        + content[container_match.end() :]
-                    )
+                    content = content[:tag_start] + failed_marker + content[close_end:]
                 continue
 
             # If no self-closing or container matches can be processed, we are done!
             break
 
-        # Restore failed markers back to their original tags
+        # Restore failed markers and code masks back to their original text
         content = (
             content.replace("<__FAILED_SELF_", "<")
             .replace("<__FAILED_CONT_", "<")
             .replace("</__FAILED_CONT_", "</")
         )
-        return content
+        return _unmask_markdown_code(content, code_masks)
 
     def _traversal_children(self) -> "list[Component]":
         children = super()._traversal_children()
@@ -465,24 +634,29 @@ class Markdown(Component):
         processed_content = self._parse_custom_tags()
         serialized_components = {}
         for k, v in self.custom_components.items():
-            if hasattr(v, "render"):
+            if isinstance(v, Component):
+                serialized_components[k] = self._render_component(v)
+            elif hasattr(v, "render"):
                 serialized_components[k] = v.render()
             else:
                 serialized_components[k] = v
 
+        props: dict[str, Any] = {
+            "content": processed_content,
+            "allow_html": self.allow_html,
+            "enable_mermaid": self.enable_mermaid,
+            "enable_latex": self.enable_latex,
+            "class_name": self.class_name,
+            "custom_components": serialized_components,
+            **self._serialize_extra_props(),
+        }
+        if self.allowed_components is not None:
+            props["allowed_components"] = self.allowed_components
+
         return {
             "type": self.component_type,
             "id": self.id,
-            "props": {
-                "content": processed_content,
-                "allow_html": self.allow_html,
-                "enable_mermaid": self.enable_mermaid,
-                "enable_latex": self.enable_latex,
-                "class_name": self.class_name,
-                "style": self.style,
-                "custom_components": serialized_components,
-                **self._serialize_extra_props(),
-            },
+            "props": props,
             "children": [],
         }
 
@@ -550,7 +724,6 @@ class BlockQuote(Component):
         self.color = color
         self.icon = icon
         self.icon_size = icon_size
-        self.style = style
 
     def render(self) -> dict[str, Any]:
         return {
@@ -562,7 +735,6 @@ class BlockQuote(Component):
                 "icon": self.icon,
                 "iconSize": self.icon_size,
                 "class_name": self.class_name,
-                "style": self.style,
                 **self._serialize_extra_props(),
             },
             "children": self._render_children(),

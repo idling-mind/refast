@@ -1,8 +1,12 @@
 """Context class for request handling."""
 
 import asyncio
+import contextvars
+import inspect
+import unicodedata
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar
 
 from fastapi import Request, WebSocket
@@ -20,13 +24,33 @@ from refast.events.actions import (  # noqa: F401
 )
 from refast.state import State
 from refast.store import Store
+from refast.utils.json_safe import sanitize_json_value
+from refast.utils.url import sanitize_url
 
 if TYPE_CHECKING:
     from refast.app import RefastApp
     from refast.components.base import Component
+    from refast.events.stream import WebSocketConnection
     from refast.session.session import Session
 
 T = TypeVar("T")
+
+# Copy-on-write per-task event_data mapping keyed by id(ctx) so concurrent
+# callback tasks on the same WebSocket Context never clobber each other.
+_EVENT_DATA_VAR: contextvars.ContextVar[dict[int, Any] | None] = contextvars.ContextVar(
+    "refast_event_data",
+    default=None,
+)
+
+
+@dataclass
+class RegisteredCallback:
+    """Server-side registration metadata for a Python callback."""
+
+    func: Callable[..., Any]
+    bound_args: dict[str, Any] = field(default_factory=dict)
+    allowed_props: list[str] | None = None
+    on_error: Callable[..., Any] | None = None
 
 
 class Context(Generic[T]):
@@ -60,8 +84,10 @@ class Context(Generic[T]):
         request: Request | None = None,
         websocket: WebSocket | None = None,
         app: "RefastApp | None" = None,
+        connection: "WebSocketConnection | None" = None,
     ):
         self._websocket = websocket
+        self._connection = connection
         self._request = request
         if self._request is None and websocket is not None:
             scope = getattr(websocket, "scope", None)
@@ -72,6 +98,7 @@ class Context(Generic[T]):
                         if scope_type == "websocket":
                             http_scope = dict(scope)
                             http_scope["type"] = "http"
+                            http_scope.setdefault("method", "GET")
                         else:
                             http_scope = scope
                         self._request = Request(scope=http_scope)
@@ -80,15 +107,55 @@ class Context(Generic[T]):
         self._app = app
         self._state: State = State()
         self._store: Store | None = None
-        self._session: Session | None = None
+        self._session: Session | None = self._extract_middleware_session(request, websocket)
         self._event_data: dict[str, Any] | list[Any] | Any = {}
         self._store_sync_future: asyncio.Future[None] | None = None
         self._current_path: str = "/"
         self._path_params: dict[str, Any] = {}
         self._query_params: dict[str, str] = {}
         self._query_string: str = ""
-        self._callbacks: dict[str, Callable[..., Any]] = {}
+        self._callbacks: dict[str, RegisteredCallback] = {}
         self._callback_error_handlers: dict[str, Callable[..., Any]] = {}
+        # Share the subscription set with WebSocketConnection when present so
+        # conn.subscribe()/unsubscribe() and ctx._channels never drift out of sync.
+        self._channels: set[str] = (
+            connection.subscriptions if connection is not None else set()
+        )
+
+    @property
+    def connection(self) -> "WebSocketConnection | None":
+        """The EventStream WebSocketConnection bound to this context, if any."""
+        return self._connection
+
+    @staticmethod
+    def _extract_middleware_session(
+        request: Request | None,
+        websocket: WebSocket | None,
+    ) -> "Session | None":
+        """Extract a middleware-managed Session from request/websocket state if present."""
+        from refast.session.session import Session
+
+        for carrier in (request, websocket):
+            if carrier is None:
+                continue
+            state = getattr(carrier, "state", None)
+            if state is not None:
+                candidate = getattr(state, "session", None)
+                if isinstance(candidate, Session):
+                    return candidate
+            scope = getattr(carrier, "scope", None)
+            if isinstance(scope, dict):
+                scope_state = scope.get("state")
+                if isinstance(scope_state, dict):
+                    candidate = scope_state.get("session")
+                    if isinstance(candidate, Session):
+                        return candidate
+        return None
+
+    async def _send_json(self, payload: dict[str, Any]) -> None:
+        """Send a JSON-sanitized payload over the context's WebSocket if connected."""
+        if self._websocket:
+            await self._websocket.send_json(sanitize_json_value(payload))
 
     @property
     def request(self) -> Request | None:
@@ -115,18 +182,49 @@ class Context(Generic[T]):
     @property
     def event_data(self) -> dict[str, Any] | list[Any] | Any:
         """Access the event data from a callback invocation."""
+        mapping = _EVENT_DATA_VAR.get()
+        if mapping is not None and id(self) in mapping:
+            return mapping[id(self)]
         return self._event_data
 
-    def set_event_data(self, data: dict[str, Any] | list[Any] | Any) -> None:
-        """Set the event data (called by event manager)."""
-        self._event_data = data
+    def set_event_data(
+        self, data: dict[str, Any] | list[Any] | Any
+    ) -> contextvars.Token[dict[int, Any] | None]:
+        """Set the event data for the current async task (called by router/event manager)."""
+        current = _EVENT_DATA_VAR.get()
+        updated = dict(current) if current is not None else {}
+        updated[id(self)] = data
+        return _EVENT_DATA_VAR.set(updated)
+
+    @staticmethod
+    def _reset_event_data(token: contextvars.Token[dict[int, Any] | None]) -> None:
+        """Reset task-local event_data to its prior value."""
+        _EVENT_DATA_VAR.reset(token)
 
     def get_callback(self, callback_id: str) -> Callable[..., Any] | None:
-        """Look up a callback registered during this connection's last page render."""
-        return self._callbacks.get(callback_id)
+        """Look up a callback function registered during this connection's last page render."""
+        reg = self._callbacks.get(callback_id)
+        if reg is None:
+            return None
+        return reg.func if isinstance(reg, RegisteredCallback) else reg
+
+    def get_registered_callback(self, callback_id: str) -> RegisteredCallback | None:
+        """Look up the full server-side registration record for a callback."""
+        reg = self._callbacks.get(callback_id)
+        if reg is None:
+            return None
+        if isinstance(reg, RegisteredCallback):
+            return reg
+        return RegisteredCallback(
+            func=reg,
+            on_error=self._callback_error_handlers.get(callback_id),
+        )
 
     def get_callback_error_handler(self, callback_id: str) -> Callable[..., Any] | None:
         """Look up an error handler registered for a callback."""
+        reg = self._callbacks.get(callback_id)
+        if isinstance(reg, RegisteredCallback) and reg.on_error is not None:
+            return reg.on_error
         return self._callback_error_handlers.get(callback_id)
 
     def clear_callbacks(self) -> None:
@@ -235,8 +333,15 @@ class Context(Generic[T]):
             prevent_default=prevent_default,
         )
 
-        # Register on this context (per-connection, auto-cleared on page render)
-        self._callbacks[callback_id] = func
+        # Register full server-pinned metadata on this context (per-connection,
+        # auto-cleared on full page render) so client payloads cannot tamper with
+        # bound_args or smuggle disallowed props.
+        self._callbacks[callback_id] = RegisteredCallback(
+            func=func,
+            bound_args=dict(bound_args),
+            allowed_props=list(props) if props is not None else None,
+            on_error=on_error,
+        )
         if on_error is not None:
             self._callback_error_handlers[callback_id] = on_error
 
@@ -585,7 +690,7 @@ class Context(Generic[T]):
         """
         if self._websocket:
             serialized_args = JsCallback._serialize_bound_args(args)
-            await self._websocket.send_json(
+            await self._send_json(
                 {
                     "type": "js_exec",
                     "code": code,
@@ -650,7 +755,7 @@ class Context(Generic[T]):
             If the method or component doesn't exist, a warning will be logged.
         """
         if self._websocket:
-            await self._websocket.send_json(
+            await self._send_json(
                 {
                     "type": "bound_method_call",
                     "targetId": target_id,
@@ -663,7 +768,7 @@ class Context(Generic[T]):
     async def replace(self, target_id: str, component: Any) -> None:
         """Replace a component in the frontend."""
         if self._websocket:
-            await self._websocket.send_json(
+            await self._send_json(
                 {
                     "type": "update",
                     "operation": "replace",
@@ -675,7 +780,7 @@ class Context(Generic[T]):
     async def append(self, target_id: str, component: Any) -> None:
         """Append a component to a container."""
         if self._websocket:
-            await self._websocket.send_json(
+            await self._send_json(
                 {
                     "type": "update",
                     "operation": "append",
@@ -687,7 +792,7 @@ class Context(Generic[T]):
     async def prepend(self, target_id: str, component: Any) -> None:
         """Prepend a component to a container."""
         if self._websocket:
-            await self._websocket.send_json(
+            await self._send_json(
                 {
                     "type": "update",
                     "operation": "prepend",
@@ -699,7 +804,7 @@ class Context(Generic[T]):
     async def remove(self, target_id: str) -> None:
         """Remove a component from the frontend."""
         if self._websocket:
-            await self._websocket.send_json(
+            await self._send_json(
                 {
                     "type": "update",
                     "operation": "remove",
@@ -778,12 +883,12 @@ class Context(Generic[T]):
             if children is not None:
                 message["children"] = children
 
-            await self._websocket.send_json(message)
+            await self._send_json(message)
 
     async def update_text(self, target_id: str, text: str) -> None:
         """Update the text content of a component."""
         if self._websocket:
-            await self._websocket.send_json(
+            await self._send_json(
                 {
                     "type": "update",
                     "operation": "update_children",
@@ -835,7 +940,7 @@ class Context(Generic[T]):
             ```
         """
         if self._websocket:
-            await self._websocket.send_json(
+            await self._send_json(
                 {
                     "type": "update",
                     "operation": "append_prop",
@@ -867,7 +972,7 @@ class Context(Generic[T]):
                 (default, no animation) or ``"smooth"``.
         """
         if self._websocket:
-            await self._websocket.send_json(
+            await self._send_json(
                 {
                     "type": "navigate",
                     "path": path,
@@ -895,9 +1000,12 @@ class Context(Generic[T]):
                 if page_func is None:
                     page_func = self._app._pages.get("/")  # Fallback to index
                 if page_func is not None:
+                    self.clear_callbacks()
                     component = page_func(self)
+                    if inspect.isawaitable(component):
+                        component = await component
                     component_data = component.render() if hasattr(component, "render") else {}
-                    await self._websocket.send_json(
+                    await self._send_json(
                         {
                             "type": "page_render",
                             "component": component_data,
@@ -912,16 +1020,23 @@ class Context(Generic[T]):
         Args:
             path: The target page path (e.g. "/docs/getting-started").
             target: The target attribute for the window (e.g. "_blank", "_parent").
+
+        Raises:
+            ValueError: If *path* uses an unsafe scheme (e.g. ``javascript:``,
+                ``vbscript:``, ``data:``) or contains control characters.
         """
+        safe_path = sanitize_url(path)
+        if safe_path is None:
+            raise ValueError(f"Unsafe redirect URL rejected: {path!r}")
         if self._websocket:
             message: dict[str, Any] = {
                 "type": "navigate",
-                "path": path,
+                "path": safe_path,
                 "redirect": True,
             }
             if target:
                 message["target"] = target
-            await self._websocket.send_json(message)
+            await self._send_json(message)
 
     async def refresh(
         self,
@@ -952,8 +1067,15 @@ class Context(Generic[T]):
                 page_func = self._app._pages.get("/")  # Fallback to index
 
             if page_func is not None:
-                # Re-render the page with current state
+                if not target_id:
+                    # Full page refresh replaces all mounted callbacks; clear prior ones
+                    # before rendering so callbacks don't leak across refreshes.
+                    self.clear_callbacks()
+
+                # Re-render the page with current state (supports sync & async pages)
                 component = page_func(self)
+                if inspect.isawaitable(component):
+                    component = await component
 
                 if target_id:
                     # Partial refresh: Find and update target component(s)
@@ -976,7 +1098,7 @@ class Context(Generic[T]):
                             target_component = found_map.get(single_id)
                             if target_component:
                                 component_data = target_component.render()
-                                await self._websocket.send_json(
+                                await self._send_json(
                                     {
                                         "type": "update",
                                         "targetId": single_id,
@@ -998,7 +1120,7 @@ class Context(Generic[T]):
                                         }
                                     )
                             if updates:
-                                await self._websocket.send_json(
+                                await self._send_json(
                                     {
                                         "type": "update",
                                         "componentUpdates": updates,
@@ -1009,7 +1131,7 @@ class Context(Generic[T]):
                     component_data = component.render() if hasattr(component, "render") else {}
 
                     # Send the rendered component tree via WebSocket
-                    await self._websocket.send_json(
+                    await self._send_json(
                         {
                             "type": "refresh",
                             "component": component_data,
@@ -1132,7 +1254,7 @@ class Context(Generic[T]):
             if component is not None:
                 payload["component"] = component.render()
 
-            await self._websocket.send_json(payload)
+            await self._send_json(payload)
 
     async def show_desktop_notification(
         self,
@@ -1202,12 +1324,12 @@ class Context(Generic[T]):
                     else on_permission_denied
                 )
 
-            await self._websocket.send_json(payload)
+            await self._send_json(payload)
 
     async def push_event(self, event_type: str, data: Any) -> None:
         """Push an event to the frontend."""
         if self._websocket:
-            await self._websocket.send_json(
+            await self._send_json(
                 {
                     "type": "event",
                     "eventType": event_type,
@@ -1217,11 +1339,11 @@ class Context(Generic[T]):
 
     async def set_theme(self, theme: Any) -> None:
         """
-        Apply a new theme at runtime, pushing CSS variable overrides to the client.
+        Apply a new theme at runtime for the current connection, pushing CSS
+        variable overrides to this client only.
 
-        The theme is applied immediately on all connected clients (via WebSocket).
-        The app-level ``theme`` is also updated so that future HTTP page loads
-        use the new theme.
+        Does NOT mutate the global ``app.theme`` singleton so one user's theme
+        selection never leaks to other visitors.
 
         Args:
             theme: A ``Theme`` instance (from ``refast.theme``).
@@ -1234,22 +1356,85 @@ class Context(Generic[T]):
                 await ctx.set_theme(rose_theme)
             ```
         """
-        # Update the app-level theme for future page loads
-        if self._app:
-            self._app.theme = theme
-
-        # Push the theme to the current client
+        # Push the theme to the current client only
         if self._websocket:
-            await self._websocket.send_json(
+            await self._send_json(
                 {
                     "type": "theme_update",
                     "theme": theme.to_dict(),
                 }
             )
 
+    async def _broadcast_payload(
+        self,
+        payload: dict[str, Any],
+        *,
+        event_type: str,
+        exclude_self: bool,
+    ) -> int:
+        """Fan out a JSON-sanitized payload via BroadcastManager/EventStream and active_contexts.
+
+        Delegates to ``self._app.broadcaster.broadcast_raw(...)`` (which handles
+        concurrent bounded delivery, slow-consumer eviction, and optional
+        ``PubSubBackend`` multi-worker publishing) and also delivers to any
+        ``app.active_contexts`` entries not tracked in ``event_stream`` (for
+        backward compatibility with tests that patch ``active_contexts``).
+        """
+        if not self._app:
+            return 0
+
+        safe_payload = sanitize_json_value(payload)
+        sent_count = 0
+        covered_websockets: set[int] = set()
+
+        event_stream = getattr(self._app, "event_stream", None)
+        broadcaster = getattr(self._app, "broadcaster", None)
+
+        if event_stream is not None:
+            for conn in event_stream.get_all_connections():
+                if conn.websocket is not None:
+                    covered_websockets.add(id(conn.websocket))
+
+        if broadcaster is not None and (
+            (event_stream is not None and event_stream.connection_count > 0)
+            or broadcaster.pubsub is not None
+        ):
+            sent_count += await broadcaster.broadcast_raw(
+                safe_payload,
+                event_type=event_type,
+                exclude_connection_id=(
+                    self._connection.id if (exclude_self and self._connection is not None) else None
+                ),
+                exclude_websocket=self._websocket if exclude_self else None,
+            )
+
+        # Deliver to any active_contexts not already tracked in EventStream
+        extra_targets = [
+            other_ctx._websocket
+            for other_ctx in self._app.active_contexts
+            if other_ctx._websocket is not None
+            and id(other_ctx._websocket) not in covered_websockets
+            and not (exclude_self and other_ctx._websocket == self._websocket)
+        ]
+        if extra_targets:
+
+            async def _send(ws: WebSocket) -> bool:
+                try:
+                    await asyncio.wait_for(ws.send_json(safe_payload), timeout=5.0)
+                    return True
+                except Exception:
+                    return False
+
+            results = await asyncio.gather(*(_send(ws) for ws in extra_targets))
+            sent_count += sum(1 for ok in results if ok)
+
+        return sent_count
+
     async def broadcast_theme(self, theme: Any) -> int:
         """
         Broadcast a theme change to **all** connected clients.
+
+        Does NOT mutate the global ``app.theme`` singleton.
 
         Args:
             theme: A ``Theme`` instance (from ``refast.theme``).
@@ -1265,25 +1450,18 @@ class Context(Generic[T]):
                 await ctx.broadcast_theme(violet_theme)
             ```
         """
-        if self._app:
-            self._app.theme = theme
-
         if not self._app:
             return 0
 
-        count = 0
         payload = {
             "type": "theme_update",
             "theme": theme.to_dict(),
         }
-        for other_ctx in self._app.active_contexts:
-            if other_ctx._websocket:
-                try:
-                    await other_ctx._websocket.send_json(payload)
-                    count += 1
-                except Exception:
-                    pass
-        return count
+        return await self._broadcast_payload(
+            payload,
+            event_type="theme_update",
+            exclude_self=False,
+        )
 
     async def broadcast(self, event_type: str, data: Any) -> int:
         """
@@ -1299,22 +1477,16 @@ class Context(Generic[T]):
         if not self._app:
             return 0
 
-        count = 0
-        for ctx in self._app.active_contexts:
-            if ctx._websocket and ctx._websocket != self._websocket:
-                try:
-                    await ctx._websocket.send_json(
-                        {
-                            "type": "event",
-                            "eventType": event_type,
-                            "data": data,
-                        }
-                    )
-                    count += 1
-                except Exception:
-                    # Connection may be closed
-                    pass
-        return count
+        payload = {
+            "type": "event",
+            "eventType": event_type,
+            "data": data,
+        }
+        return await self._broadcast_payload(
+            payload,
+            event_type=event_type,
+            exclude_self=True,
+        )
 
     async def create_file_url(
         self,
@@ -1365,7 +1537,13 @@ class Context(Generic[T]):
         """
         if self._app is None:
             raise RuntimeError("Context has no associated app")
-        info = await self._app.file_store.store_file(content, filename, content_type, inline=inline)
+        # Strip control characters (e.g. \r, \n, \0) to prevent header injection.
+        safe_filename = (
+            "".join(c for c in filename if unicodedata.category(c)[0] != "C").strip() or "download"
+        )
+        info = await self._app.file_store.store_file(
+            content, safe_filename, content_type, inline=inline
+        )
         return f"/api/file/{info.id}"
 
     async def trigger_download(self, url: str, filename: str) -> None:
@@ -1381,6 +1559,10 @@ class Context(Generic[T]):
                 generate a server-side URL, or pass any absolute/relative URL.
             filename: Suggested save-as filename for the browser.
 
+        Raises:
+            ValueError: If *url* uses an unsafe scheme (e.g. ``javascript:``,
+                ``vbscript:``, ``data:``) or contains control characters.
+
         Example:
             ```python
             async def download_report(ctx: Context):
@@ -1393,6 +1575,12 @@ class Context(Generic[T]):
                 await ctx.trigger_download("https://example.com/data.csv", "data.csv")
             ```
         """
+        safe_url = sanitize_url(url, allow_mailto=False, allow_tel=False)
+        if safe_url is None:
+            raise ValueError(f"Unsafe download URL rejected: {url!r}")
+        safe_filename = (
+            "".join(c for c in filename if unicodedata.category(c)[0] != "C").strip() or "download"
+        )
         await self.call_js(
             """
             (function() {
@@ -1405,8 +1593,8 @@ class Context(Generic[T]):
                 document.body.removeChild(a);
             })();
             """,
-            url=url,
-            filename=filename,
+            url=safe_url,
+            filename=safe_filename,
         )
 
     async def sync_store(self) -> None:
@@ -1427,7 +1615,7 @@ class Context(Generic[T]):
         if self._websocket and self._store:
             updates = self._store._get_all_pending_updates()
             if updates:
-                await self._websocket.send_json(
+                await self._send_json(
                     {
                         "type": "store_update",
                         "updates": updates,
@@ -1452,7 +1640,7 @@ class Context(Generic[T]):
         self._store_sync_future = loop.create_future()
 
         # Request the browser to send its current storage state
-        await self._websocket.send_json({"type": "resync_store"})
+        await self._send_json({"type": "resync_store"})
 
         # Wait for the response with timeout
         try:

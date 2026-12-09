@@ -8,24 +8,187 @@ permissions:
   contents: read
 
 jobs:
-  deploy:
-
+  test-frontend:
+    name: Frontend Checks
     runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Node.js
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: src/refast-client/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: src/refast-client
+        run: npm ci
+
+      - name: Lint frontend
+        working-directory: src/refast-client
+        run: npm run lint
+
+      - name: Typecheck frontend
+        working-directory: src/refast-client
+        run: npx tsc --noEmit
+
+      - name: Run frontend unit tests
+        working-directory: src/refast-client
+        run: npx vitest run
+
+      - name: Build frontend bundle
+        working-directory: src/refast-client
+        run: npm run build
+
+  test-backend:
+    name: Backend Tests & Lint
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install uv and set Python version
+        uses: astral-sh/setup-uv@0c5e2b8115b80b4c7c5ddf6ffdd634974642d182 # v5.4.1
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        env:
+          REFAST_SKIP_FRONTEND_BUILD: "1"
+        run: uv sync
+
+      - name: Lint with ruff
+        run: uv run ruff check src/refast tests hatch_build.py
+
+      - name: Test with pytest
+        env:
+          REFAST_SKIP_FRONTEND_BUILD: "1"
+        run: uv run pytest tests -m "not e2e"
+
+  test-e2e:
+    name: E2E (Playwright Live Browser)
+    runs-on: ubuntu-24.04
+    needs: [test-frontend, test-backend]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Node.js
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: src/refast-client/package-lock.json
+
+      - name: Install uv and set Python version
+        uses: astral-sh/setup-uv@0c5e2b8115b80b4c7c5ddf6ffdd634974642d182 # v5.4.1
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies and build static frontend assets
+        run: uv sync
+
+      - name: Install Playwright Chromium browser
+        working-directory: src/refast-client
+        run: npx playwright install chromium --with-deps
+
+      - name: Run Playwright live-browser E2E suite
+        env:
+          REFAST_SKIP_FRONTEND_BUILD: "1"
+          REFAST_REQUIRE_E2E: "1"
+        run: uv run pytest tests/e2e/test_playwright_ui.py -v -s
+
+  wheel-smoke-test:
+    name: Wheel Build & Smoke Test
+    runs-on: ubuntu-latest
+    needs: [test-frontend, test-backend]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Node.js
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: src/refast-client/package-lock.json
+
+      - name: Install uv and set Python version
+        uses: astral-sh/setup-uv@0c5e2b8115b80b4c7c5ddf6ffdd634974642d182 # v5.4.1
+        with:
+          python-version: "3.12"
+
+      - name: Build wheel and sdist
+        run: uv build
+
+      - name: Verify wheel contents include chunks and manifest
+        run: |
+          uv run --no-project python -c '
+          import glob, zipfile
+          wheels = glob.glob("dist/*.whl")
+          assert len(wheels) == 1, f"Expected 1 wheel, found {wheels}"
+          with zipfile.ZipFile(wheels[0]) as zf:
+              names = set(zf.namelist())
+          required = {
+              "refast/static/manifest.json",
+              "refast/static/refast-client.js",
+              "refast/static/refast-client-core.js",
+              "refast/static/refast-client.css",
+          }
+          missing = required - names
+          assert not missing, f"Missing required wheel assets: {missing}"
+          chunks = [
+              n for n in names
+              if n.startswith("refast/static/refast-")
+              and n.endswith(".js")
+              and n not in {"refast/static/refast-client.js", "refast/static/refast-client-core.js"}
+          ]
+          assert chunks, "Expected split Vite JS chunks inside wheel"
+          '
+
+      - name: Install wheel into fresh venv and run smoke test
+        run: |
+          uv venv /tmp/smoke-venv
+          uv pip install --python /tmp/smoke-venv/bin/python dist/*.whl
+          /tmp/smoke-venv/bin/python -c '
+          from refast import RefastApp
+          from refast.assets import render_html_shell
+          html = render_html_shell(RefastApp())
+          assert "refast-client.js" in html
+          assert "refast-client.css" in html
+          '
+
+  publish:
+    name: Publish to PyPI
+    runs-on: ubuntu-latest
+    needs: [test-backend, test-frontend, test-e2e, wheel-smoke-test]
+    environment: pypi
     permissions:
       id-token: write
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
         with:
-          node-version: '22'
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: src/refast-client/package-lock.json
 
-      - name: Install uv and set the python version
-        uses: astral-sh/setup-uv@v5
+      - name: Install uv and set Python version
+        uses: astral-sh/setup-uv@0c5e2b8115b80b4c7c5ddf6ffdd634974642d182 # v5.4.1
+        with:
+          python-version: "3.12"
 
-      - name: Build and Package
+      - name: Build and Publish
         run: |
           uv build
           uv publish

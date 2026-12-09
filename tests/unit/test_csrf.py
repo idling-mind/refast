@@ -6,6 +6,8 @@ import time
 from unittest.mock import MagicMock
 
 import pytest
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
 from starlette.responses import Response
 
 from refast.security.csrf import CSRFConfig, CSRFProtection, csrf_protect
@@ -166,14 +168,15 @@ class TestCSRFProtection:
         token = csrf.get_token_from_request(request)
         assert token == "header-token"
 
-    def test_get_token_from_request_cookie(self, csrf: CSRFProtection) -> None:
-        """Test extracting token from cookie when header not present."""
+    def test_get_token_from_request_never_reads_cookie(self, csrf: CSRFProtection) -> None:
+        """Test get_token_from_request does NOT fall back to cookies (prevents self-bypass)."""
         request = MagicMock()
         request.headers = {}
         request.cookies = {"csrf_token": "cookie-token"}
+        request._form = None
 
         token = csrf.get_token_from_request(request)
-        assert token == "cookie-token"
+        assert token is None
 
     def test_get_token_header_priority(self, csrf: CSRFProtection) -> None:
         """Test that header takes priority over cookie."""
@@ -296,3 +299,96 @@ class TestCSRFProtectDecorator:
             await handler(request)
 
         assert exc_info.value.detail == "Custom CSRF error"
+
+
+class TestCSRFHardening:
+    """Tests for CSRF hardening: key validation, session binding, path=/, decorator ordering."""
+
+    def test_rejects_empty_secret_key(self) -> None:
+        """Test empty or whitespace-only secret keys are rejected."""
+        with pytest.raises(ValueError, match="must not be empty"):
+            CSRFProtection(secret_key="")
+        with pytest.raises(ValueError, match="must not be empty"):
+            CSRFProtection(secret_key="   ")
+        with pytest.raises(ValueError, match="must not be empty"):
+            CSRFProtection(secret_key=b"")
+
+    def test_warns_on_short_secret_key(self) -> None:
+        """Test short secret keys emit a UserWarning while strong keys do not."""
+        with pytest.warns(UserWarning, match="shorter than 16 bytes"):
+            CSRFProtection(secret_key="short-key")
+
+    def test_no_shared_current_token_attribute(self) -> None:
+        """Test CSRFProtection does not store shared mutable _current_token state."""
+        csrf = CSRFProtection(secret_key="a-strong-secret-key-32-bytes-long!")
+        csrf.generate_token()
+        assert not hasattr(csrf, "_current_token")
+
+    def test_set_cookie_includes_root_path(self) -> None:
+        """Test set_cookie explicitly sets Path=/."""
+        csrf = CSRFProtection(secret_key="a-strong-secret-key-32-bytes-long!")
+        response = Response()
+        csrf.set_cookie(response)
+        cookie_header = response.headers.get("set-cookie", "")
+        assert "Path=/" in cookie_header
+
+    def test_session_id_binding(self) -> None:
+        """Test tokens bound to a session ID only validate for that session."""
+        csrf = CSRFProtection(secret_key="a-strong-secret-key-32-bytes-long!")
+        token_a = csrf.generate_token(session_id="session-a")
+        token_unbound = csrf.generate_token()
+
+        assert csrf.validate_token(token_a, session_id="session-a") is True
+        assert csrf.validate_token(token_a, session_id="session-b") is False
+        assert csrf.validate_token(token_a, session_id=None) is False
+        assert csrf.validate_token(token_unbound, session_id="session-a") is False
+        assert csrf.validate_token(token_unbound) is True
+
+    @pytest.mark.asyncio
+    async def test_validate_request_uses_request_state_session_id(self) -> None:
+        """Test validate_request automatically binds to request.state.session.id."""
+        from types import SimpleNamespace
+
+        csrf = CSRFProtection(secret_key="a-strong-secret-key-32-bytes-long!")
+        token_for_a = csrf.generate_token(session_id="sess-A")
+
+        req_a = MagicMock()
+        req_a.method = "POST"
+        req_a.headers = {"X-CSRF-Token": token_for_a}
+        req_a.cookies = {"csrf_token": token_for_a}
+        req_a.state = SimpleNamespace(session=SimpleNamespace(id="sess-A"))
+
+        req_b = MagicMock()
+        req_b.method = "POST"
+        req_b.headers = {"X-CSRF-Token": token_for_a}
+        req_b.cookies = {"csrf_token": token_for_a}
+        req_b.state = SimpleNamespace(session=SimpleNamespace(id="sess-B"))
+
+        assert await csrf.validate_request(req_a) is True
+        assert await csrf.validate_request(req_b) is False
+
+    def test_csrf_protect_decorator_with_fastapi_path_params_before_request(self) -> None:
+        """Test @csrf_protect works when FastAPI path/query params appear before request."""
+        csrf = CSRFProtection(
+            secret_key="a-strong-secret-key-32-bytes-long!",
+            config=CSRFConfig(cookie_secure=False),
+        )
+        app = FastAPI()
+
+        @app.post("/items/{item_id}")
+        @csrf_protect(csrf)
+        async def update_item(item_id: int, request: Request, label: str = "default") -> dict:
+            return {"item_id": item_id, "label": label, "method": request.method}
+
+        client = TestClient(app)
+
+        # Missing token -> 403
+        resp_fail = client.post("/items/42?label=test")
+        assert resp_fail.status_code == 403
+
+        # Valid token -> 200 and params preserved
+        token = csrf.generate_token()
+        client.cookies.set("csrf_token", token)
+        resp_ok = client.post("/items/42?label=test", headers={"X-CSRF-Token": token})
+        assert resp_ok.status_code == 200
+        assert resp_ok.json() == {"item_id": 42, "label": "test", "method": "POST"}

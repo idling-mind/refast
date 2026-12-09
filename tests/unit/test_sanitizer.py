@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from pydantic import BaseModel
 
 from refast.security.sanitizer import InputSanitizer, SanitizeConfig, sanitize
 
@@ -346,3 +347,159 @@ class TestSanitizeDecorator:
 
         assert my_handler.__name__ == "my_handler"
         assert "Handler docstring" in my_handler.__doc__
+
+
+class TestInputSanitizerHardening:
+    """Tests for nh3 parser-based XSS defenses, allowed_tags, truncation, and validators."""
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            "<scr<script>ipt>alert(1)</script>",
+            "<<script>script>alert(1)</script>",
+            "<script>alert(1)",
+            "<img src=x onerror=alert(1)>",
+            "<svg/onload=alert(1)>",
+            '<a href="java\tscript:alert(1)">click</a>',
+            '<a href="java\nscript:alert(1)">click</a>',
+            '<a href="&#x6a;avascript:alert(1)">click</a>',
+            '<a href="vbscript:msgbox(1)">click</a>',
+            '<a href="data:text/html,<script>alert(1)</script>">click</a>',
+            "java\tscript:alert(1)",
+            "vbscript:msgbox(1)",
+            "data:text/html,<script>alert(1)</script>",
+        ],
+    )
+    def test_neutralizes_parser_bypass_payloads(self, payload: str) -> None:
+        """Test nh3-based sanitizer neutralizes classic regex-bypass XSS payloads."""
+        sanitizer = InputSanitizer()
+        result = sanitizer.sanitize(payload)
+
+        assert "<script" not in result.lower()
+        assert "<svg" not in result.lower()
+        assert "<img" not in result.lower()
+        assert "onerror=" not in result.lower()
+        assert "onload=" not in result.lower()
+        assert "javascript:" not in result.lower()
+        assert "java\tscript:" not in result.lower()
+        assert "vbscript:" not in result.lower()
+        assert "data:text/html" not in result.lower()
+
+    def test_allowed_tags_is_honored(self) -> None:
+        """Test SanitizeConfig.allowed_tags preserves allowed tags while stripping XSS."""
+        sanitizer = InputSanitizer(SanitizeConfig(allowed_tags=["b", "i", "a"]))
+
+        dirty = (
+            '<b>Bold</b> <i>Italic</i> '
+            '<a href="https://example.com" onclick="evil()">Good</a> '
+            '<a href="java\tscript:alert(1)">Bad</a> '
+            '<script>alert(1)</script><svg/onload=alert(1)>'
+        )
+        result = sanitizer.sanitize(dirty)
+
+        assert "<b>Bold</b>" in result
+        assert "<i>Italic</i>" in result
+        assert 'href="https://example.com"' in result
+        assert "onclick" not in result.lower()
+        assert "javascript" not in result.lower()
+        assert "<script" not in result.lower()
+        assert "<svg" not in result.lower()
+        assert "onload" not in result.lower()
+
+    def test_allowed_tags_blocks_script_when_strip_scripts_true(self) -> None:
+        """Test dangerous tags like script are stripped even if listed in allowed_tags."""
+        sanitizer = InputSanitizer(SanitizeConfig(allowed_tags=["b", "script"]))
+        result = sanitizer.sanitize("<b>ok</b><script>alert(1)</script>")
+
+        assert "<b>ok</b>" in result
+        assert "<script" not in result.lower()
+        assert "alert" not in result.lower()
+
+    def test_max_length_truncates_before_html_escape(self) -> None:
+        """Test max_length truncates plain text BEFORE html.escape so entities stay intact."""
+        sanitizer = InputSanitizer(SanitizeConfig(max_length=5))
+        # Plain text "A & B & C" -> truncated to "A & B" -> escaped to "A &amp; B"
+        result = sanitizer.sanitize("A & B & C")
+        assert result == "A &amp; B"
+        assert not result.endswith("&am")
+
+    def test_validate_email_rejects_trailing_newline_and_whitespace(self) -> None:
+        """Test email validation uses \\Z anchor and rejects control chars/whitespace."""
+        for bad_email in [
+            "test@example.com\n",
+            "test@example.com\r\nBcc:evil@example.com",
+            "test @example.com",
+            "test@example.com\x00",
+            "test@example.com ",
+        ]:
+            with pytest.raises(ValueError, match="not a valid email"):
+                InputSanitizer.validate({"email": bad_email}, {"email": {"type": "email"}})
+
+    @pytest.mark.parametrize(
+        "bad_float",
+        ["nan", "NaN", "inf", "-inf", "Infinity", float("nan"), float("inf"), True],
+    )
+    def test_validate_float_rejects_non_finite_and_bool(self, bad_float: object) -> None:
+        """Test float/number validation rejects NaN, Inf, -Inf, and bool."""
+        with pytest.raises(ValueError, match="must be a"):
+            InputSanitizer.validate({"val": bad_float}, {"val": {"type": "float"}})
+
+    def test_validate_int_rejects_bool(self) -> None:
+        """Test int validation rejects bool values."""
+        with pytest.raises(ValueError, match="must be an integer"):
+            InputSanitizer.validate({"val": True}, {"val": {"type": "int"}})
+
+    @pytest.mark.asyncio
+    async def test_sanitize_decorator_handles_str_list_dict_and_basemodel(self) -> None:
+        """Test @sanitize handles str, list, dict, and Pydantic BaseModel in *args/**kwargs."""
+
+        class Profile(BaseModel):
+            bio: str
+            tags: list[str]
+
+        class UserPayload(BaseModel):
+            name: str
+            age: int
+            profile: Profile
+
+        @sanitize
+        async def handler(
+            title: str,
+            items: list[str],
+            *,
+            payload: UserPayload,
+            meta: dict[str, str],
+        ) -> tuple[str, list[str], UserPayload, dict[str, str]]:
+            return title, items, payload, meta
+
+        user = UserPayload(
+            name="<script>bad()</script>Alice",
+            age=30,
+            profile=Profile(
+                bio='<svg/onload=alert(1)>Hello',
+                tags=["<b>tag</b>", "<script>x</script>safe"],
+            ),
+        )
+        title, items, out_user, out_meta = await handler(
+            "<img src=x onerror=alert(1)>Title",
+            ["<script>x</script>one", "two"],
+            payload=user,
+            meta={"k": "<script>evil</script>val"},
+        )
+
+        assert title == "Title"
+        assert items == ["one", "two"]
+        assert out_user.name == "Alice"
+        assert out_user.age == 30
+        assert out_user.profile.bio == "Hello"
+        assert out_user.profile.tags == ["tag", "safe"]
+        assert out_meta == {"k": "val"}
+
+    def test_sanitize_decorator_supports_sync_functions(self) -> None:
+        """Test @sanitize works on synchronous functions as well."""
+
+        @sanitize
+        def sync_handler(text: str) -> str:
+            return text
+
+        assert sync_handler("<script>evil()</script>Clean") == "Clean"

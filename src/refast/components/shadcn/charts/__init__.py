@@ -3,6 +3,7 @@
 from refast.components.shadcn.charts.area import Area, AreaChart
 from refast.components.shadcn.charts.bar import Bar, BarChart
 from refast.components.shadcn.charts.base import (
+    ChartComponent,
     ChartConfig,
     ChartContainer,
     ChartLegend,
@@ -42,6 +43,7 @@ from refast.components.shadcn.charts.utils import (
 
 __all__ = [
     # Base
+    "ChartComponent",
     "ChartContainer",
     "ChartConfig",
     "ChartTooltip",

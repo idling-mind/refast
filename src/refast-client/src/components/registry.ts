@@ -1,6 +1,5 @@
 import React from 'react';
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type ComponentType = React.ComponentType<any>;
 
 /**
@@ -31,7 +30,7 @@ export interface FeatureChunk {
  *
  * Extensions continue to use `register()` / `registerAll()` exactly as before.
  */
-class ComponentRegistry {
+export class ComponentRegistry {
   private components: Map<string, ComponentType> = new Map();
   /** Maps component name → the chunk it belongs to (for lazy resolution) */
   private lazyMap: Map<string, string> = new Map();
@@ -152,6 +151,29 @@ class ComponentRegistry {
     return this.lazyFeatureSet.has(chunkName);
   }
 
+  private _getOrCreateChunkPromise(chunkName: string): Promise<Record<string, ComponentType>> {
+    let promise = this.chunkPromises.get(chunkName);
+    if (!promise) {
+      const loader = this.chunkLoaders.get(chunkName);
+      if (!loader) {
+        throw new Error(`No loader for chunk "${chunkName}"`);
+      }
+      promise = loader().catch((error) => {
+        // Delete rejected promise so transient network errors can be retried
+        this.chunkPromises.delete(chunkName);
+        // Evict cached React.lazy wrappers for this chunk so subsequent renders retry cleanly
+        for (const [compName, cName] of this.lazyMap.entries()) {
+          if (cName === chunkName) {
+            this.lazyCache.delete(compName);
+          }
+        }
+        throw error;
+      });
+      this.chunkPromises.set(chunkName, promise);
+    }
+    return promise;
+  }
+
   /**
    * Eagerly load a lazy feature chunk.
    *
@@ -163,17 +185,7 @@ class ComponentRegistry {
       return;
     }
 
-    let promise = this.chunkPromises.get(chunkName);
-    if (!promise) {
-      const loader = this.chunkLoaders.get(chunkName);
-      if (!loader) {
-        throw new Error(`No loader for chunk "${chunkName}"`);
-      }
-      promise = loader();
-      this.chunkPromises.set(chunkName, promise);
-    }
-
-    const exports = await promise;
+    const exports = await this._getOrCreateChunkPromise(chunkName);
     for (const [name, component] of Object.entries(exports)) {
       this.components.set(name, component);
     }
@@ -203,16 +215,8 @@ class ComponentRegistry {
       );
     }
 
-    // De-duplicate chunk loading
-    let promise = this.chunkPromises.get(chunkName);
-    if (!promise) {
-      const loader = this.chunkLoaders.get(chunkName);
-      if (!loader) throw new Error(`No loader for chunk "${chunkName}"`);
-      promise = loader();
-      this.chunkPromises.set(chunkName, promise);
-    }
-
-    const exports = await promise;
+    // De-duplicate chunk loading (with automatic cache eviction on rejection)
+    const exports = await this._getOrCreateChunkPromise(chunkName);
 
     // Promote all resolved components to eager so subsequent `get()` calls
     // skip the lazy path entirely.

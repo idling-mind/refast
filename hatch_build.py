@@ -61,21 +61,50 @@ class FrontendBuildHook(BuildHookInterface):
         """Check whether node and npm are on PATH."""
         for binary in ("node", "npm"):
             try:
-                subprocess.run(
+                result = subprocess.run(
                     [binary, "--version"],
                     capture_output=True,
                     shell=sys.platform == "win32",
                 )
+                if result.returncode != 0:
+                    return False
             except FileNotFoundError:
                 return False
         return True
 
     def _assets_exist(self) -> bool:
-        """Return True if the compiled entry JS + CSS already exist in static/."""
-        js = self._static_dir / "refast-client.js"
-        js_core = self._static_dir / "refast-client-core.js"
-        css = self._static_dir / "refast-client.css"
-        return js.is_file() and js_core.is_file() and css.is_file()
+        """Return True if compiled entry JS, CSS, and manifest already exist in static/."""
+        required = (
+            "refast-client.js",
+            "refast-client-core.js",
+            "refast-client.css",
+            "manifest.json",
+        )
+        return all((self._static_dir / name).is_file() for name in required)
+
+    def _register_static_artifacts(self, build_data: dict) -> list[str]:
+        """Scan static/ for compiled assets and append them to build_data['artifacts']."""
+        if not self._static_dir.is_dir():
+            return []
+
+        artifacts = build_data.setdefault("artifacts", [])
+        existing = set(artifacts)
+        registered: list[str] = []
+        valid_suffixes = (".js", ".css", ".json", ".gz", ".br")
+
+        for item in sorted(self._static_dir.iterdir(), key=lambda p: p.name):
+            if (
+                item.is_file()
+                and item.suffix in valid_suffixes
+                and item.name != "__init__.py"
+            ):
+                rel_path = f"src/refast/static/{item.name}"
+                if rel_path not in existing:
+                    artifacts.append(rel_path)
+                    existing.add(rel_path)
+                registered.append(rel_path)
+
+        return registered
 
     def _copy_assets(self) -> None:
         """Copy runtime assets (JS, CSS, manifest) from dist/ → static/."""
@@ -117,19 +146,41 @@ class FrontendBuildHook(BuildHookInterface):
     # Hook interface
     # ------------------------------------------------------------------ #
 
-    def initialize(self, version: str, build_data: dict) -> None:  # noqa: ARG002
+    def initialize(self, version: str, build_data: dict) -> None:
         """Run the frontend build before the Python package build."""
+        truthy = ("1", "true", "yes")
+        skip_build = os.environ.get("REFAST_SKIP_FRONTEND_BUILD", "").strip().lower() in truthy
+        force_build = os.environ.get("REFAST_FORCE_FRONTEND_BUILD", "").strip().lower() in truthy
+
+        # Allow opting out via environment variable (e.g. REFAST_SKIP_FRONTEND_BUILD=1)
+        if skip_build:
+            self.app.display_info("Skipping frontend build (REFAST_SKIP_FRONTEND_BUILD is set)")
+            if version != "editable" and not self._assets_exist():
+                self.app.display_warning(
+                    "Pre-built frontend assets (including manifest.json) are missing in static/."
+                )
+            self._register_static_artifacts(build_data)
+            return
+
+        # For editable dev installs, reuse existing pre-built assets unless forced.
+        if version == "editable" and self._assets_exist() and not force_build:
+            self.app.display_info(
+                "Editable install with existing pre-built assets – skipping frontend build"
+            )
+            self._register_static_artifacts(build_data)
+            return
+
         # If the frontend source doesn't exist (e.g. sdist consumer), skip.
         if not self._frontend_dir.is_dir():
             self.app.display_warning(
                 "Frontend source not found – skipping frontend build. "
                 "Pre-built assets in static/ will be used if present."
             )
-            return
-
-        # Allow opting out via environment variable (e.g. REFAST_SKIP_FRONTEND_BUILD=1)
-        if os.environ.get("REFAST_SKIP_FRONTEND_BUILD", "").strip() in ("1", "true", "yes"):
-            self.app.display_info("Skipping frontend build (REFAST_SKIP_FRONTEND_BUILD is set)")
+            if version != "editable" and not self._assets_exist():
+                self.app.display_warning(
+                    "Pre-built frontend assets (including manifest.json) are missing in static/."
+                )
+            self._register_static_artifacts(build_data)
             return
 
         # If Node.js is not available, fall back to pre-built assets.
@@ -138,6 +189,7 @@ class FrontendBuildHook(BuildHookInterface):
                 self.app.display_warning(
                     "Node.js not found – using existing pre-built assets in static/"
                 )
+                self._register_static_artifacts(build_data)
                 return
             msg = (
                 "Node.js is required to build the frontend but was not found on PATH. "
@@ -160,12 +212,9 @@ class FrontendBuildHook(BuildHookInterface):
 
         self._copy_assets()
 
-        # Mark the generated files as artifacts so hatchling includes them
-        # even though they are .gitignored.
-        # With ESM code-splitting there may be multiple chunk files.
-        for item in self._static_dir.iterdir():
-            if item.suffix in (".js", ".css", ".json", ".gz", ".br") and item.name != "__init__.py":
-                build_data["artifacts"].append(f"src/refast/static/{item.name}")
+        # Mark all generated files (chunks, manifest, compressed) as artifacts
+        # so hatchling includes them even though they are .gitignored.
+        self._register_static_artifacts(build_data)
 
     def clean(self, versions: list[str]) -> None:  # noqa: ARG002
         """Remove generated assets from static/."""

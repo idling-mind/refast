@@ -2,7 +2,7 @@
 
 from typing import Any, Literal
 
-from refast.components.base import ChildrenType, Component, ComponentSize
+from refast.components.base import ChildrenType, Component, ComponentSize, serialize_action
 
 
 class Table(Component):
@@ -530,16 +530,24 @@ class DataTable(Component):
         self.on_filter_change = on_filter_change
         self.on_page_change = on_page_change
 
+    def _traversal_children(self) -> list[Component]:
+        """Include Component cell values in ``data`` for tree traversal."""
+        children = super()._traversal_children()
+        for row in self.data:
+            if isinstance(row, dict):
+                for value in row.values():
+                    if isinstance(value, Component):
+                        children.append(value)
+        return children
+
     def _serialize_data(self) -> list[dict[str, Any]]:
         """Return ``self.data`` with any Component values rendered to dicts."""
-        from refast.components.base import Component as _Component
-
         serialized = []
         for row in self.data:
             new_row: dict[str, Any] = {}
             for key, value in row.items():
-                if isinstance(value, _Component):
-                    new_row[key] = value.render()
+                if isinstance(value, Component):
+                    new_row[key] = self._render_component(value)
                 else:
                     new_row[key] = value
             serialized.append(new_row)
@@ -562,13 +570,13 @@ class DataTable(Component):
         if self.current_page is not None:
             props["current_page"] = self.current_page
         if self.on_row_click:
-            props["on_row_click"] = self.on_row_click.serialize()
+            props["on_row_click"] = serialize_action(self.on_row_click)
         if self.on_sort_change:
-            props["on_sort_change"] = self.on_sort_change.serialize()
+            props["on_sort_change"] = serialize_action(self.on_sort_change)
         if self.on_filter_change:
-            props["on_filter_change"] = self.on_filter_change.serialize()
+            props["on_filter_change"] = serialize_action(self.on_filter_change)
         if self.on_page_change:
-            props["on_page_change"] = self.on_page_change.serialize()
+            props["on_page_change"] = serialize_action(self.on_page_change)
 
         return {
             "type": self.component_type,
@@ -993,7 +1001,7 @@ class Tabs(Component):
             **self._serialize_extra_props(),
         }
         if self.on_value_change:
-            props["on_value_change"] = self.on_value_change.serialize()
+            props["on_value_change"] = serialize_action(self.on_value_change)
         return {
             "type": self.component_type,
             "id": self.id,
@@ -1146,7 +1154,7 @@ class Accordion(Component):
             **self._serialize_extra_props(),
         }
         if self.on_value_change:
-            props["on_value_change"] = self.on_value_change.serialize()
+            props["on_value_change"] = serialize_action(self.on_value_change)
         return {
             "type": self.component_type,
             "id": self.id,

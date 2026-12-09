@@ -115,13 +115,13 @@ class JsCallback(_WithTiming):
         # Call a global function
         Button("Save", on_click=ctx.js("window.myApp.save()"))
 
-        # With bound arguments
-        Button("Delete", on_click=ctx.js("deleteItem(args.itemId)", item_id=123))
+        # With bound arguments (keys preserve their exact Python names, e.g. args.item_id)
+        Button("Delete", on_click=ctx.js("deleteItem(args.item_id)", item_id=123))
         ```
 
     Attributes:
         code: JavaScript code to execute
-        bound_args: Arguments available as 'args' object in the JS code
+        bound_args: Arguments available as 'args' object in the JS code (keys keep Python casing)
         debounce: Milliseconds to debounce execution
         throttle: Milliseconds to throttle execution
     """
@@ -133,29 +133,131 @@ class JsCallback(_WithTiming):
     stop_propagation: bool = False
     prevent_default: bool = False
 
-    @staticmethod
-    def _serialize_bound_args(bound_args: dict[str, Any]) -> dict[str, Any]:
-        """Serialize bound args, converting Callback objects to their serialized form."""
+    @classmethod
+    def _serialize_arg_value(
+        cls,
+        value: Any,
+        *,
+        max_depth: int = 32,
+        _depth: int = 0,
+        _seen: set[int] | None = None,
+    ) -> Any:
+        """Recursively serialize bound arg values, including nested actions in containers."""
+        if _depth > max_depth:
+            raise ValueError(
+                f"Bound argument nesting depth exceeds maximum of {max_depth}"
+            )
+        if _seen is None:
+            _seen = set()
+
+        if hasattr(value, "serialize") and callable(value.serialize):
+            if isinstance(value, JsCallback):
+                return value._serialize_with_guard(
+                    max_depth=max_depth, _depth=_depth + 1, _seen=_seen
+                )
+            if isinstance(value, ChainedAction):
+                return value._serialize_with_guard(
+                    max_depth=max_depth, _depth=_depth + 1, _ancestors=_seen
+                )
+            obj_id = id(value)
+            if obj_id in _seen:
+                raise ValueError("Circular reference detected in bound_args")
+            _seen.add(obj_id)
+            try:
+                return value.serialize()
+            finally:
+                _seen.discard(obj_id)
+
+        if isinstance(value, dict):
+            obj_id = id(value)
+            if obj_id in _seen:
+                raise ValueError("Circular reference detected in bound_args")
+            _seen.add(obj_id)
+            try:
+                return {
+                    k: cls._serialize_arg_value(
+                        v, max_depth=max_depth, _depth=_depth + 1, _seen=_seen
+                    )
+                    for k, v in value.items()
+                }
+            finally:
+                _seen.discard(obj_id)
+
+        if isinstance(value, (list, tuple)):
+            obj_id = id(value)
+            if obj_id in _seen:
+                raise ValueError("Circular reference detected in bound_args")
+            _seen.add(obj_id)
+            try:
+                return [
+                    cls._serialize_arg_value(
+                        item, max_depth=max_depth, _depth=_depth + 1, _seen=_seen
+                    )
+                    for item in value
+                ]
+            finally:
+                _seen.discard(obj_id)
+
+        return value
+
+    @classmethod
+    def _serialize_bound_args(
+        cls,
+        bound_args: dict[str, Any],
+        *,
+        max_depth: int = 32,
+        _depth: int = 0,
+        _seen: set[int] | None = None,
+    ) -> dict[str, Any]:
+        """Serialize bound args, recursively converting action objects in dicts, lists, and tuples.
+
+        Note: Dictionary keys preserve their original casing (no snake_to_camel conversion).
+        """
+        if _seen is None:
+            _seen = set()
         result: dict[str, Any] = {}
         for key, value in bound_args.items():
-            if hasattr(value, "serialize") and callable(value.serialize):
-                result[key] = value.serialize()
-            else:
-                result[key] = value
+            result[key] = cls._serialize_arg_value(
+                value, max_depth=max_depth, _depth=_depth, _seen=_seen
+            )
         return result
+
+    def _serialize_with_guard(
+        self,
+        *,
+        max_depth: int = 32,
+        _depth: int = 0,
+        _seen: set[int] | None = None,
+    ) -> dict[str, Any]:
+        if _depth > max_depth:
+            raise ValueError(
+                f"Bound argument nesting depth exceeds maximum of {max_depth}"
+            )
+        if _seen is None:
+            _seen = set()
+        obj_id = id(self)
+        if obj_id in _seen:
+            raise ValueError("Circular reference detected in bound_args")
+        _seen.add(obj_id)
+        try:
+            result: dict[str, Any] = {
+                "jsFunction": self.code,
+                "boundArgs": self._serialize_bound_args(
+                    self.bound_args, max_depth=max_depth, _depth=_depth, _seen=_seen
+                ),
+            }
+            if self.stop_propagation:
+                result["stopPropagation"] = True
+            if self.prevent_default:
+                result["preventDefault"] = True
+            result.update(self._serialize_timing())
+            return result
+        finally:
+            _seen.discard(obj_id)
 
     def serialize(self) -> dict[str, Any]:
         """Serialize for sending to frontend."""
-        result: dict[str, Any] = {
-            "jsFunction": self.code,
-            "boundArgs": self._serialize_bound_args(self.bound_args),
-        }
-        if self.stop_propagation:
-            result["stopPropagation"] = True
-        if self.prevent_default:
-            result["preventDefault"] = True
-        result.update(self._serialize_timing())
-        return result
+        return self._serialize_with_guard()
 
 
 @dataclass
@@ -337,13 +439,37 @@ class ChainedAction:
         ```
     """
 
+    MAX_CHAIN_DEPTH = 32
+
     actions: list[Any]  # list of Callback | JsCallback | BoundJsCallback | SaveProp | ChainedAction
     mode: str = "serial"  # "serial" or "parallel"
     stop_propagation: bool = False
     prevent_default: bool = False
 
+    def _validate_graph(self, *, max_depth: int = MAX_CHAIN_DEPTH) -> None:
+        """Iteratively validate the chain graph for cycles and excessive nesting depth."""
+        stack: list[tuple[ChainedAction, int, bool]] = [(self, 1, False)]
+        ancestors: set[int] = set()
+        while stack:
+            node, depth, exiting = stack.pop()
+            node_id = id(node)
+            if exiting:
+                ancestors.discard(node_id)
+                continue
+            if node_id in ancestors:
+                raise ValueError("Cyclic ChainedAction graph detected")
+            if depth > max_depth:
+                raise ValueError(
+                    f"ChainedAction nesting depth exceeds maximum of {max_depth}"
+                )
+            ancestors.add(node_id)
+            stack.append((node, depth, True))
+            for action in node.actions:
+                if isinstance(action, ChainedAction):
+                    stack.append((action, depth + 1, False))
+
     def __post_init__(self) -> None:
-        """Validate actions and mode."""
+        """Validate actions, mode, cycle freedom, and nesting depth."""
         valid_types = (Callback, JsCallback, BoundJsCallback, SaveProp, ChainedAction)
         for i, action in enumerate(self.actions):
             if not isinstance(action, valid_types):
@@ -354,18 +480,62 @@ class ChainedAction:
                 )
         if self.mode not in ("serial", "parallel"):
             raise ValueError(f"mode must be 'serial' or 'parallel', got {self.mode!r}")
+        self._validate_graph(max_depth=self.MAX_CHAIN_DEPTH)
 
-    def serialize(self) -> dict[str, Any]:
-        """Serialize for sending to frontend."""
-        result = {
-            "chain": [action.serialize() for action in self.actions],
-            "mode": self.mode,
-        }
-        if self.stop_propagation:
-            result["stopPropagation"] = True
-        if self.prevent_default:
-            result["preventDefault"] = True
-        return result
+    def _serialize_with_guard(
+        self,
+        *,
+        max_depth: int = MAX_CHAIN_DEPTH,
+        _depth: int = 1,
+        _ancestors: set[int] | None = None,
+    ) -> dict[str, Any]:
+        if _depth > max_depth:
+            raise ValueError(
+                f"ChainedAction nesting depth exceeds maximum of {max_depth}"
+            )
+        if _ancestors is None:
+            _ancestors = set()
+        node_id = id(self)
+        if node_id in _ancestors:
+            raise ValueError("Cyclic ChainedAction graph detected")
+        _ancestors.add(node_id)
+        try:
+            serialized_actions = []
+            for action in self.actions:
+                if isinstance(action, ChainedAction):
+                    serialized_actions.append(
+                        action._serialize_with_guard(
+                            max_depth=max_depth,
+                            _depth=_depth + 1,
+                            _ancestors=_ancestors,
+                        )
+                    )
+                elif isinstance(action, JsCallback):
+                    serialized_actions.append(
+                        action._serialize_with_guard(
+                            max_depth=max_depth,
+                            _depth=_depth,
+                            _seen=_ancestors,
+                        )
+                    )
+                else:
+                    serialized_actions.append(action.serialize())
+            result: dict[str, Any] = {
+                "chain": serialized_actions,
+                "mode": self.mode,
+            }
+            if self.stop_propagation:
+                result["stopPropagation"] = True
+            if self.prevent_default:
+                result["preventDefault"] = True
+            return result
+        finally:
+            _ancestors.discard(node_id)
+
+    def serialize(self, max_depth: int = MAX_CHAIN_DEPTH) -> dict[str, Any]:
+        """Serialize for sending to frontend, guarding against cycles and deep nesting."""
+        self._validate_graph(max_depth=max_depth)
+        return self._serialize_with_guard(max_depth=max_depth)
 
 
 # Union type for all action types that can be used in event handlers

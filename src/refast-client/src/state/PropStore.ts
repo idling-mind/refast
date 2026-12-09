@@ -36,7 +36,13 @@ export interface PropStoreInterface {
 
 type PropStoreListener = (key: string, value: unknown) => void;
 
-class PropStore implements PropStoreInterface {
+const FORBIDDEN_KEYS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
+export class PropStore implements PropStoreInterface {
   private store: Map<string, unknown> = new Map();
   private listeners: Set<PropStoreListener> = new Set();
 
@@ -44,6 +50,10 @@ class PropStore implements PropStoreInterface {
    * Set a value in the prop store.
    */
   set(key: string, value: unknown): void {
+    if (FORBIDDEN_KEYS.has(key)) {
+      console.warn(`[Refast] PropStore blocked forbidden key: ${key}`);
+      return;
+    }
     this.store.set(key, value);
     this.notifyListeners(key, value);
   }
@@ -52,6 +62,9 @@ class PropStore implements PropStoreInterface {
    * Get a value from the prop store.
    */
   get(key: string): unknown {
+    if (FORBIDDEN_KEYS.has(key)) {
+      return undefined;
+    }
     const value = this.store.get(key);
     return value;
   }
@@ -60,6 +73,9 @@ class PropStore implements PropStoreInterface {
    * Check if a key exists in the prop store.
    */
   has(key: string): boolean {
+    if (FORBIDDEN_KEYS.has(key)) {
+      return false;
+    }
     return this.store.has(key);
   }
 
@@ -67,15 +83,22 @@ class PropStore implements PropStoreInterface {
    * Delete a key from the prop store.
    */
   delete(key: string): void {
+    if (FORBIDDEN_KEYS.has(key)) {
+      return;
+    }
     this.store.delete(key);
     this.notifyListeners(key, undefined);
   }
 
   /**
-   * Clear all values from the prop store.
+   * Clear all values from the prop store and notify listeners for each cleared key.
    */
   clear(): void {
+    const existingKeys = Array.from(this.store.keys());
     this.store.clear();
+    for (const key of existingKeys) {
+      this.notifyListeners(key, undefined);
+    }
   }
 
   /**
@@ -85,7 +108,9 @@ class PropStore implements PropStoreInterface {
   getAll(): Record<string, unknown> {
     const result: Record<string, unknown> = {};
     this.store.forEach((value, key) => {
-      result[key] = value;
+      if (!FORBIDDEN_KEYS.has(key)) {
+        result[key] = value;
+      }
     });
     return result;
   }
@@ -109,12 +134,9 @@ class PropStore implements PropStoreInterface {
   }
 
   private notifyListeners(key: string, value: unknown): void {
-    this.listeners.forEach(listener => listener(key, value));
+    this.listeners.forEach((listener) => listener(key, value));
   }
 }
 
 // Global singleton instance
 export const propStore = new PropStore();
-
-// Export the class for typing purposes
-export type { PropStore };

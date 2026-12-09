@@ -2,11 +2,12 @@
 
 from typing import Any, Literal
 
-from refast.components.base import ChildrenType, Component
+from refast.components.base import ChildrenType
+from refast.components.shadcn.charts.base import ChartComponent
 from refast.context import Callback
 
 
-class ComposedChart(Component):
+class ComposedChart(ChartComponent):
     """
     Composed chart component for combining Bar, Line, and Area.
 
@@ -53,11 +54,18 @@ class ComposedChart(Component):
         on_mouse_move: Callback | None = None,
         children: ChildrenType = None,
         id: str | None = None,
+        class_name: str = "",
         style: dict[str, Any] | None = None,
         parent_style: dict[str, Any] | None = None,
         extra_props: dict[str, Any] | None = None,
     ):
-        super().__init__(id=id, extra_props=extra_props)
+        super().__init__(
+            id=id,
+            class_name=class_name,
+            style=style,
+            parent_style=parent_style,
+            extra_props=extra_props,
+        )
         self.data = data
         self.margin = margin or {"top": 20, "right": 20, "left": 20, "bottom": 20}
         self.layout = layout
@@ -74,10 +82,8 @@ class ComposedChart(Component):
         self.add_children(children)
 
     def render(self) -> dict[str, Any]:
-        return {
-            "type": self.component_type,
-            "id": self.id,
-            "props": {
+        return self._render_chart(
+            {
                 "data": self.data,
                 "margin": self.margin,
                 "layout": self.layout,
@@ -86,14 +92,10 @@ class ComposedChart(Component):
                 "bar_size": self.bar_size,
                 "syncId": self.sync_id,
                 "syncMethod": self.sync_method,
-                "on_click": self.on_click.serialize() if self.on_click else None,
-                "on_mouse_enter": (
-                    self.on_mouse_enter.serialize() if self.on_mouse_enter else None
-                ),
-                "on_mouse_leave": (
-                    self.on_mouse_leave.serialize() if self.on_mouse_leave else None
-                ),
-                "on_mouse_move": (self.on_mouse_move.serialize() if self.on_mouse_move else None),
+                "on_click": self.on_click,
+                "on_mouse_enter": self.on_mouse_enter,
+                "on_mouse_leave": self.on_mouse_leave,
+                "on_mouse_move": self.on_mouse_move,
             },
-            "children": self._render_children(),
-        }
+            include_children=True,
+        )

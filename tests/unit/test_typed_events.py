@@ -169,12 +169,11 @@ class TestTypedEvents:
                 }
             )
 
-            # Receive the response — should be a toast message reporting the validation error
+            # Receive the response — in production (debug=False), should be a generic toast
             response = ws.receive_json()
             assert response["type"] == "toast"
             assert "Validation Error" in response["message"]
-            assert "query" in response["description"]
-            assert "Field required" in response["description"]
+            assert response["description"] == "Invalid input provided."
 
     @pytest.mark.asyncio
     async def test_custom_callback_on_error_handler(self):
@@ -268,3 +267,170 @@ class TestTypedEvents:
         assert isinstance(error_called_with[0], ValidationError)
         assert "event" in error_called_with[1]
         assert error_called_with[1]["event"].data == invalid_data
+
+
+class TestEventManagerHardening:
+    """Tests for EventManager allow_client, sync handlers, and annotation resolution."""
+
+    @pytest.mark.asyncio
+    async def test_emit_client_blocks_server_only_handlers(self):
+        """emit_client / from_client=True must NOT invoke handlers without allow_client=True."""
+        from refast.events.manager import EventManager
+
+        manager = EventManager()
+        server_called = []
+        client_called = []
+
+        @manager.on("admin:delete")
+        async def server_handler(ctx, event):
+            server_called.append(event.data)
+
+        @manager.on("chat:send", allow_client=True)
+        async def client_handler(ctx, event):
+            client_called.append(event.data)
+
+        # Client attempt to forge server-only event is rejected
+        res = await manager.emit_client("admin:delete", {"target": "all"})
+        assert res == []
+        assert server_called == []
+
+        # emit(..., from_client=True) also enforces allow_client
+        res2 = await manager.emit("admin:delete", {"target": "all"}, from_client=True)
+        assert res2 == []
+        assert server_called == []
+
+        # Client-allowed event succeeds via emit_client
+        await manager.emit_client("chat:send", {"text": "hi"})
+        assert client_called == [{"text": "hi"}]
+
+        # Server emit() invokes server-only handlers normally
+        await manager.emit("admin:delete", {"target": "one"})
+        assert server_called == [{"target": "one"}]
+
+    @pytest.mark.asyncio
+    async def test_emit_client_filters_mixed_handlers_on_same_event(self):
+        """emit_client runs only allow_client=True handlers when mixed on one event."""
+        from refast.events.manager import EventManager
+
+        manager = EventManager()
+        invoked = []
+
+        @manager.on("shared:event")
+        async def internal_only(ctx, event):
+            invoked.append("internal")
+
+        @manager.on("shared:event", allow_client=True)
+        async def public_handler(ctx, event):
+            invoked.append("public")
+
+        await manager.emit_client("shared:event", {})
+        assert invoked == ["public"]
+
+        invoked.clear()
+        await manager.emit("shared:event", {})
+        assert invoked == ["internal", "public"]
+
+    @pytest.mark.asyncio
+    async def test_sync_event_handler_and_sync_error_handler(self):
+        """Sync def handlers and sync on_error handlers execute cleanly without TypeError."""
+        from refast.events.manager import EventManager
+
+        manager = EventManager()
+        side_effects = []
+        errors = []
+
+        def sync_handler(ctx, event: Event[SearchPayload]):
+            side_effects.append(event.data.query)
+            return event.data.limit * 2
+
+        def sync_error_handler(ctx, exc, event=None):
+            errors.append((type(exc), event.type))
+            return "recovered"
+
+        manager.register_handler(
+            "sync:search",
+            sync_handler,
+            on_error=sync_error_handler,
+            allow_client=True,
+        )
+
+        results = await manager.emit_client("sync:search", {"query": "hello", "limit": 7})
+        assert results == [14]
+        assert side_effects == ["hello"]
+
+        # Validation failure invokes sync error handler cleanly
+        err_results = await manager.emit_client("sync:search", {"limit": 7})
+        assert err_results == ["recovered"]
+        assert errors == [(ValidationError, "sync:search")]
+
+    def test_get_handler_payload_model_variants(self):
+        """get_handler_event_payload_model supports Optional, Union, and Annotated."""
+        from typing import Annotated, Optional
+
+        from refast.events.manager import get_handler_event_payload_model
+
+        def opt_handler(ctx, event: Optional[Event[SearchPayload]]):  # noqa: UP045
+            pass
+
+        def pipe_handler(ctx, event: Event[SearchPayload] | None):
+            pass
+
+        def ann_outer_handler(ctx, event: Annotated[Event[SearchPayload], "meta"]):
+            pass
+
+        def ann_inner_handler(ctx, event: Event[Annotated[SearchPayload, "meta"]]):
+            pass
+
+        assert get_handler_event_payload_model(opt_handler) is SearchPayload
+        assert get_handler_event_payload_model(pipe_handler) is SearchPayload
+        assert get_handler_event_payload_model(ann_outer_handler) is SearchPayload
+        assert get_handler_event_payload_model(ann_inner_handler) is SearchPayload
+
+    @pytest.mark.asyncio
+    async def test_future_annotations_with_unresolvable_ctx_type(self):
+        """from __future__ import annotations works even when another parameter is unresolvable."""
+        from refast.events.manager import EventManager, get_handler_event_payload_model
+
+        ns: dict = {
+            "Event": Event,
+            "UserLoginPayload": UserLoginPayload,
+        }
+        code = (
+            "from __future__ import annotations\n"
+            "from typing import Annotated, Optional\n"
+            "async def handler(\n"
+            "    ctx: UnresolvableContext,\n"
+            "    event: Optional[Annotated[Event[UserLoginPayload], 'tag']],\n"
+            "):\n"
+            "    return event.data.user_id\n"
+        )
+        exec(compile(code, "<future_test>", "exec"), ns)
+        handler = ns["handler"]
+
+        assert get_handler_event_payload_model(handler) is UserLoginPayload
+
+        manager = EventManager()
+        manager.register_handler("future:login", handler)
+        res = await manager.emit("future:login", {"user_id": 99, "session_token": "tok"})
+        assert res == [99]
+
+        with pytest.raises(ValidationError):
+            await manager.emit("future:login", {"user_id": 99})
+
+    @pytest.mark.asyncio
+    async def test_typeadapter_validates_non_basemodel_event_payload(self):
+        """Event[dict[str, int]] and Event[list[int]] validate via Pydantic TypeAdapter."""
+        from refast.events.manager import EventManager
+
+        manager = EventManager()
+
+        @manager.on("metrics:batch")
+        async def handle_metrics(ctx, event: Event[dict[str, int]]):
+            return sum(event.data.values())
+
+        res = await manager.emit("metrics:batch", {"a": "10", "b": 20})
+        assert res == [30]
+
+        with pytest.raises(ValidationError):
+            await manager.emit("metrics:batch", {"a": "not-an-int"})
+

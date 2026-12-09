@@ -353,3 +353,125 @@ class TestPresets:
             d = preset.to_dict()
             s = json.dumps(d)
             assert isinstance(s, str)
+
+    def test_claymorphism_sidebar_background_and_dark_tokens(self):
+        """Claymorphism should use sidebar_background and align dark tracking/spacing."""
+        assert claymorphism_theme.light.sidebar_background == "24.0000 5.7471% 82.9412%"
+        assert claymorphism_theme.dark.sidebar_background == "25.7143 6.4220% 21.3725%"
+        assert "sidebar" not in (claymorphism_theme.light.model_extra or {})
+        assert "sidebar" not in (claymorphism_theme.dark.model_extra or {})
+        assert claymorphism_theme.dark.tracking_normal == "0em"
+        assert claymorphism_theme.light.tracking_normal == "0em"
+        assert claymorphism_theme.dark.spacing == claymorphism_theme.light.spacing == "0.25rem"
+
+        css = claymorphism_theme.to_css_variables()
+        assert "--sidebar-background: 24.0000 5.7471% 82.9412%;" in css
+        assert "--sidebar-background: 25.7143 6.4220% 21.3725%;" in css
+
+
+# ---------------------------------------------------------------------------
+# CSS injection validation
+# ---------------------------------------------------------------------------
+
+
+class TestThemeCssInjectionValidation:
+    """Tests for CSS injection and </style> breakout validation on Theme & ThemeColors."""
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            "221 83% 53%</style><script>alert(1)</script>",
+            "221 83% 53%</STYLE><img onerror=alert(1)>",
+            "221 83% 53%; } body { background: red",
+            "red { color: blue }",
+            "red < blue",
+            "red > blue",
+            "red\\003c",
+            "red /* comment */",
+            "red */",
+            "red\r\ncolor: blue",
+            "red\ncolor: blue",
+            "url(https://evil.com/leak)",
+            "URL(https://evil.com/leak)",
+            "url (https://evil.com/leak)",
+            "@import url('evil.css')",
+            "@IMPORT 'evil.css'",
+            "expression(alert(1))",
+            "EXPRESSION(alert(1))",
+        ],
+    )
+    def test_theme_colors_rejects_dangerous_declared_field_values(self, payload):
+        with pytest.raises(ValueError):
+            ThemeColors(primary=payload)
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            "Inter</style><script>alert(1)</script>",
+            "Inter; } * { display: none",
+            "url(https://evil.com)",
+            "@import 'x'",
+            "expression(alert(1))",
+        ],
+    )
+    def test_theme_colors_rejects_dangerous_extra_field_values(self, payload):
+        with pytest.raises(ValueError):
+            ThemeColors(font_sans=payload)
+
+    @pytest.mark.parametrize(
+        "bad_name",
+        [
+            "bad;name",
+            "bad name",
+            "bad:name",
+            "bad<name",
+            "bad}name",
+            "bad$name",
+            "bad/name",
+        ],
+    )
+    def test_theme_colors_rejects_invalid_extra_property_names(self, bad_name):
+        with pytest.raises(ValueError):
+            ThemeColors(**{bad_name: "1 2% 3%"})
+
+    def test_theme_colors_allows_valid_extra_property_names(self):
+        colors = ThemeColors(font_sans="Plus Jakarta Sans, sans-serif", custom_var_1="0.25rem")
+        css_vars = colors.to_css_vars()
+        assert css_vars["--font-sans"] == "Plus Jakarta Sans, sans-serif"
+        assert css_vars["--custom-var-1"] == "0.25rem"
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            "Inter</style><script>alert(1)</script>",
+            "Inter; } body { background: red }",
+            "url(https://evil.com/font.woff2)",
+            "@import 'https://evil.com/a.css'",
+            "expression(alert(1))",
+            "Inter\nbody { color: red }",
+        ],
+    )
+    def test_theme_rejects_dangerous_font_family_and_radius(self, payload):
+        with pytest.raises(ValueError):
+            Theme(font_family=payload)
+        with pytest.raises(ValueError):
+            Theme(radius=payload)
+
+    def test_theme_validates_on_assignment_and_render(self):
+        theme = Theme(light=ThemeColors(primary="1 2% 3%"), font_family="Inter", radius="0.5rem")
+        with pytest.raises(ValueError):
+            theme.font_family = "Inter</style><script>alert(1)</script>"
+        with pytest.raises(ValueError):
+            theme.radius = "0.5rem; } body { color: red"
+        with pytest.raises(ValueError):
+            theme.light.primary = "1 2% 3%; }"
+
+        # Even if constructed via model_construct, to_css_vars / to_css_variables catches it
+        bad_colors = ThemeColors.model_construct(primary="1 2% 3%</style>")
+        with pytest.raises(ValueError):
+            bad_colors.to_css_vars()
+        bad_theme = Theme.model_construct(
+            light=ThemeColors(), dark=ThemeColors(), font_family="x</style>"
+        )
+        with pytest.raises(ValueError):
+            bad_theme.to_css_variables()

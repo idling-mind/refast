@@ -1,5 +1,6 @@
 """WebSocket streaming and connection management."""
 
+import asyncio
 import logging
 import uuid
 from collections.abc import AsyncIterator
@@ -10,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import WebSocket, WebSocketDisconnect
 
 from refast.events.types import Event
+from refast.security.origin import validate_websocket_request_origin
 
 if TYPE_CHECKING:
     from refast.app import RefastApp
@@ -31,6 +33,7 @@ class WebSocketConnection:
         subscriptions: Set of channels the connection is subscribed to
         connected: Whether the connection is active
         metadata: Additional connection metadata
+        send_timeout: Maximum seconds to wait for a single WebSocket send
     """
 
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
@@ -39,10 +42,11 @@ class WebSocketConnection:
     subscriptions: set[str] = field(default_factory=set)
     connected: bool = False
     metadata: dict[str, Any] = field(default_factory=dict)
+    send_timeout: float = 5.0
 
     async def send(self, data: dict[str, Any]) -> bool:
         """
-        Send data to the client.
+        Send data to the client with a send timeout.
 
         Args:
             data: The data to send
@@ -54,8 +58,17 @@ class WebSocketConnection:
             return False
 
         try:
-            await self.websocket.send_json(data)
+            await asyncio.wait_for(
+                self.websocket.send_json(data),
+                timeout=self.send_timeout,
+            )
             return True
+        except TimeoutError:
+            logger.warning(
+                f"Timed out sending to connection {self.id} after {self.send_timeout}s"
+            )
+            self.connected = False
+            return False
         except Exception as e:
             logger.error(f"Error sending to connection {self.id}: {e}")
             self.connected = False
@@ -109,9 +122,9 @@ class EventStream:
     Manages WebSocket connections and event streaming.
 
     Provides:
-    - Connection lifecycle management
+    - Connection lifecycle management with optional Origin validation
     - Message routing
-    - Stream-based event delivery
+    - Concurrent, timeout-bounded stream delivery with dead connection eviction
 
     Example:
         ```python
@@ -123,14 +136,34 @@ class EventStream:
         ```
     """
 
-    def __init__(self, app: "RefastApp | None" = None):
+    def __init__(
+        self,
+        app: "RefastApp | None" = None,
+        *,
+        allowed_origins: list[str] | None = None,
+        send_timeout: float = 5.0,
+        max_concurrent_sends: int = 64,
+    ):
         """
         Initialize the event stream.
 
         Args:
             app: Optional RefastApp instance
+            allowed_origins: Optional allowed Origin list (``None`` enforces
+                same-origin when an ``Origin`` header is present; ``["*"]``
+                allows all origins). Defaults to ``app.allowed_origins`` if
+                ``app`` is provided.
+            send_timeout: Per-connection send timeout in seconds.
+            max_concurrent_sends: Maximum concurrent sends during fanout.
         """
         self.app = app
+        self.allowed_origins: list[str] | None = (
+            list(allowed_origins)
+            if allowed_origins is not None
+            else (getattr(app, "allowed_origins", None) if app is not None else None)
+        )
+        self.send_timeout = send_timeout
+        self.max_concurrent_sends = max(1, max_concurrent_sends)
         self._connections: dict[str, WebSocketConnection] = {}
         self._session_connections: dict[str, set[str]] = {}
 
@@ -161,7 +194,7 @@ class EventStream:
         Returns:
             List of connections for the session
         """
-        conn_ids = self._session_connections.get(session_id, set())
+        conn_ids = list(self._session_connections.get(session_id, set()))
         return [self._connections[cid] for cid in conn_ids if cid in self._connections]
 
     def get_all_connections(self) -> list[WebSocketConnection]:
@@ -173,9 +206,38 @@ class EventStream:
         """
         return list(self._connections.values())
 
+    def evict_connection(
+        self, conn: WebSocketConnection, session_id: str | None = None
+    ) -> None:
+        """Mark *conn* disconnected and remove it from connection and session maps."""
+        conn.connected = False
+        self._connections.pop(conn.id, None)
+        sid = session_id if session_id is not None else conn.session_id
+        if sid and sid in self._session_connections:
+            session_conns = self._session_connections[sid]
+            session_conns.discard(conn.id)
+            if not session_conns:
+                del self._session_connections[sid]
+
+    def _is_origin_allowed(
+        self,
+        websocket: WebSocket,
+        allowed_origins: list[str] | None = None,
+    ) -> bool:
+        """Validate WebSocket handshake ``Origin`` header before accept."""
+        effective_allowed = (
+            allowed_origins if allowed_origins is not None else self.allowed_origins
+        )
+        return validate_websocket_request_origin(websocket, effective_allowed)
+
     @asynccontextmanager
     async def connection(
-        self, websocket: WebSocket, session_id: str | None = None
+        self,
+        websocket: WebSocket,
+        session_id: str | None = None,
+        *,
+        allowed_origins: list[str] | None = None,
+        skip_origin_check: bool = False,
     ) -> AsyncIterator[WebSocketConnection]:
         """
         Context manager for WebSocket connection lifecycle.
@@ -191,13 +253,32 @@ class EventStream:
         Args:
             websocket: The FastAPI WebSocket
             session_id: Optional session ID
+            allowed_origins: Optional override for allowed WebSocket origins
+            skip_origin_check: Skip Origin validation (for callers that already
+                validated the handshake before entering the context manager).
 
         Yields:
             The WebSocket connection
         """
+        if not skip_origin_check and not self._is_origin_allowed(
+            websocket, allowed_origins=allowed_origins
+        ):
+            headers = getattr(websocket, "headers", None)
+            origin = headers.get("origin") if hasattr(headers, "get") else None
+            logger.warning("Rejected WebSocket connection from disallowed Origin: %r", origin)
+            await websocket.close(code=1008)
+            yield WebSocketConnection(
+                websocket=websocket,
+                session_id=session_id,
+                connected=False,
+                send_timeout=self.send_timeout,
+            )
+            return
+
         conn = WebSocketConnection(
             websocket=websocket,
             session_id=session_id,
+            send_timeout=self.send_timeout,
         )
 
         try:
@@ -218,12 +299,9 @@ class EventStream:
             logger.info(f"WebSocket disconnected: {conn.id}")
         except Exception as e:
             logger.error(f"WebSocket error: {e}")
+            raise
         finally:
-            # Cleanup
-            conn.connected = False
-            self._connections.pop(conn.id, None)
-            if session_id and session_id in self._session_connections:
-                self._session_connections[session_id].discard(conn.id)
+            self.evict_connection(conn, session_id=session_id)
             logger.info(f"WebSocket cleaned up: {conn.id}")
 
     async def receive(self, conn: WebSocketConnection) -> AsyncIterator[dict[str, Any]]:
@@ -255,6 +333,49 @@ class EventStream:
             logger.error(f"Error receiving from {conn.id}: {e}")
             conn.connected = False
 
+    async def _fanout_send(
+        self,
+        connections: list[WebSocketConnection],
+        data: dict[str, Any],
+        *,
+        session_id: str | None = None,
+    ) -> int:
+        """Send *data* concurrently to *connections* with bounded concurrency and eviction."""
+        if not connections:
+            return 0
+
+        semaphore = asyncio.Semaphore(self.max_concurrent_sends)
+
+        async def _deliver(conn: WebSocketConnection) -> bool:
+            async with semaphore:
+                try:
+                    return await asyncio.wait_for(
+                        conn.send(data),
+                        timeout=self.send_timeout,
+                    )
+                except TimeoutError:
+                    logger.warning(
+                        f"Timed out sending to connection {conn.id} after {self.send_timeout}s"
+                    )
+                    conn.connected = False
+                    return False
+
+        results = await asyncio.gather(
+            *(_deliver(conn) for conn in connections),
+            return_exceptions=True,
+        )
+
+        success_count = 0
+        for conn, result in zip(connections, results):
+            if result is True:
+                success_count += 1
+            else:
+                if isinstance(result, BaseException):
+                    logger.error(f"Error sending to connection {conn.id}: {result}")
+                self.evict_connection(conn, session_id=session_id)
+
+        return success_count
+
     async def send_to_session(
         self,
         session_id: str,
@@ -271,13 +392,7 @@ class EventStream:
             Number of successful sends
         """
         connections = self.get_session_connections(session_id)
-        success_count = 0
-
-        for conn in connections:
-            if await conn.send(data):
-                success_count += 1
-
-        return success_count
+        return await self._fanout_send(connections, data, session_id=session_id)
 
     async def send_to_subscribers(
         self,
@@ -294,14 +409,10 @@ class EventStream:
         Returns:
             Number of successful sends
         """
-        success_count = 0
-
-        for conn in self._connections.values():
-            if conn.is_subscribed(channel):
-                if await conn.send(data):
-                    success_count += 1
-
-        return success_count
+        connections = [
+            conn for conn in list(self._connections.values()) if conn.is_subscribed(channel)
+        ]
+        return await self._fanout_send(connections, data)
 
     async def broadcast(self, data: dict[str, Any]) -> int:
         """
@@ -313,10 +424,5 @@ class EventStream:
         Returns:
             Number of successful sends
         """
-        success_count = 0
-
-        for conn in self._connections.values():
-            if await conn.send(data):
-                success_count += 1
-
-        return success_count
+        connections = list(self._connections.values())
+        return await self._fanout_send(connections, data)

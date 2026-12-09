@@ -152,6 +152,9 @@ export function Slider({
   const isControlled = value !== undefined;
   const [liveValues, setLiveValues] = React.useState<number[]>(() => normalizedValue ?? normalizedDefaultValue);
 
+  const defaultValueKey = normalizedDefaultValue.join(',');
+  const prevDefaultKeyRef = React.useRef(defaultValueKey);
+
   React.useEffect(() => {
     if (isControlled && normalizedValue !== undefined) {
       setLiveValues(normalizedValue);
@@ -159,10 +162,11 @@ export function Slider({
   }, [isControlled, normalizedValue]);
 
   React.useEffect(() => {
-    if (!isControlled) {
+    if (!isControlled && prevDefaultKeyRef.current !== defaultValueKey) {
+      prevDefaultKeyRef.current = defaultValueKey;
       setLiveValues(normalizedDefaultValue);
     }
-  }, [isControlled, normalizedDefaultValue]);
+  }, [isControlled, defaultValueKey, normalizedDefaultValue]);
 
   const thumbValues = isControlled ? (normalizedValue ?? normalizedDefaultValue) : liveValues;
   const hasLabel = typeof label === 'string' && label.trim().length > 0;
@@ -187,12 +191,29 @@ export function Slider({
     [isControlled, onValueCommit]
   );
 
+  const getStepDecimalPlaces = (stepValue: number): number => {
+    if (!Number.isFinite(stepValue) || stepValue <= 0) return 0;
+    const str = stepValue.toString().toLowerCase();
+    if (str.includes('e-')) {
+      const [mantissa, expStr] = str.split('e-');
+      const exp = parseInt(expStr, 10);
+      const mantissaDecimals = mantissa.includes('.') ? mantissa.split('.')[1].length : 0;
+      return Math.min(20, Math.max(0, exp + mantissaDecimals));
+    }
+    if (str.includes('e+')) {
+      return 0;
+    }
+    if (str.includes('.')) {
+      return Math.min(20, str.split('.')[1].length);
+    }
+    return 0;
+  };
+
   const formatValue = (rawValue: number): string => {
     if (!Number.isFinite(rawValue)) {
       return '';
     }
-    const stepAsString = Number(step).toString();
-    const decimalPlaces = stepAsString.includes('.') ? stepAsString.split('.')[1].length : 0;
+    const decimalPlaces = getStepDecimalPlaces(Number(step));
     return decimalPlaces > 0 ? rawValue.toFixed(decimalPlaces) : rawValue.toString();
   };
 
@@ -600,7 +621,7 @@ export function ToggleGroupItem({
 
 // Helper to convert a local Date object to a timezone-neutral ISO string
 function toLocalISOString(date: Date | undefined | null): string | undefined {
-  if (!date) return undefined;
+  if (!date || Number.isNaN(date.getTime())) return undefined;
   const offset = date.getTimezoneOffset();
   const adjusted = new Date(date.getTime() - offset * 60 * 1000);
   return adjusted.toISOString();
@@ -609,7 +630,7 @@ function toLocalISOString(date: Date | undefined | null): string | undefined {
 // Helper to parse a date string or Date to Date object
 function parseDate(value: string | Date | undefined | null): Date | undefined {
   if (!value) return undefined;
-  if (value instanceof Date) return value;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? undefined : value;
   if (typeof value === 'string') {
     // Check if it matches a date string format (e.g., YYYY-MM-DD)
     const match = value.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}):(\d{2}))?/);
@@ -620,12 +641,89 @@ function parseDate(value: string | Date | undefined | null): Date | undefined {
       const hour = match[4] ? parseInt(match[4], 10) : 0;
       const minute = match[5] ? parseInt(match[5], 10) : 0;
       const second = match[6] ? parseInt(match[6], 10) : 0;
-      return new Date(year, month, day, hour, minute, second);
+      const d = new Date(year, month, day, hour, minute, second);
+      return Number.isNaN(d.getTime()) ? undefined : d;
     }
     const parsed = new Date(value);
-    return isNaN(parsed.getTime()) ? undefined : parsed;
+    return Number.isNaN(parsed.getTime()) ? undefined : parsed;
   }
   return undefined;
+}
+
+// Lightweight date-fns-compatible formatter without external runtime dependency
+function formatDate(date: Date, formatStr: string = 'PPP'): string {
+  if (!date || Number.isNaN(date.getTime())) return '';
+  if (!formatStr) return date.toLocaleDateString();
+
+  return formatStr.replace(
+    /'([^']*)'|PPPP|PPP|PP|P|yyyy|yy|MMMM|MMM|MM|M|dd|d|EEEE|EEE|HH|H|hh|h|mm|m|ss|s|a/g,
+    (token, literal) => {
+      if (literal !== undefined) return literal;
+      switch (token) {
+        case 'PPPP':
+          return date.toLocaleDateString('en-US', {
+            weekday: 'long',
+            month: 'long',
+            day: 'numeric',
+            year: 'numeric',
+          });
+        case 'PPP':
+          return date.toLocaleDateString('en-US', {
+            month: 'long',
+            day: 'numeric',
+            year: 'numeric',
+          });
+        case 'PP':
+          return date.toLocaleDateString('en-US', {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+          });
+        case 'P':
+          return date.toLocaleDateString();
+        case 'yyyy':
+          return String(date.getFullYear()).padStart(4, '0');
+        case 'yy':
+          return String(date.getFullYear()).slice(-2);
+        case 'MMMM':
+          return date.toLocaleDateString('en-US', { month: 'long' });
+        case 'MMM':
+          return date.toLocaleDateString('en-US', { month: 'short' });
+        case 'MM':
+          return String(date.getMonth() + 1).padStart(2, '0');
+        case 'M':
+          return String(date.getMonth() + 1);
+        case 'dd':
+          return String(date.getDate()).padStart(2, '0');
+        case 'd':
+          return String(date.getDate());
+        case 'EEEE':
+          return date.toLocaleDateString('en-US', { weekday: 'long' });
+        case 'EEE':
+          return date.toLocaleDateString('en-US', { weekday: 'short' });
+        case 'HH':
+          return String(date.getHours()).padStart(2, '0');
+        case 'H':
+          return String(date.getHours());
+        case 'hh':
+          return String(date.getHours() % 12 || 12).padStart(2, '0');
+        case 'h':
+          return String(date.getHours() % 12 || 12);
+        case 'mm':
+          return String(date.getMinutes()).padStart(2, '0');
+        case 'm':
+          return String(date.getMinutes());
+        case 'ss':
+          return String(date.getSeconds()).padStart(2, '0');
+        case 's':
+          return String(date.getSeconds());
+        case 'a':
+          return date.getHours() < 12 ? 'AM' : 'PM';
+        default:
+          return token;
+      }
+    }
+  );
 }
 
 // Helper to parse date range from various formats
@@ -941,6 +1039,7 @@ export function Calendar({
         Root: ({ className, rootRef, ...props }) => {
           return (
             <div
+              id={id}
               data-slot="calendar"
               ref={rootRef}
               className={cn(className)}
@@ -1121,7 +1220,7 @@ export function DatePicker({
   value,
   placeholder = 'Pick a date',
   disabled = false,
-  format: _format = 'PPP',
+  format = 'PPP',
   mode = 'single',
   captionLayout = 'label',
   minDate,
@@ -1136,16 +1235,18 @@ export function DatePicker({
   const pendingChangeRef = React.useRef<
     string | string[] | { from?: string; to?: string } | undefined | null
   >(null);
+  const onChangeRef = React.useRef(onChange);
+  onChangeRef.current = onChange;
   const containerRef = React.useRef<HTMLDivElement>(null);
 
-  // Parse the value based on mode
+  // Parse the value based on mode using local parseDate (avoids UTC midnight off-by-one)
   const parsedValue = React.useMemo(() => {
     if (mode === 'range') {
       if (!value) return undefined;
       if (typeof value === 'object' && ('from' in value || 'to' in value)) {
         return {
-          from: value.from ? new Date(value.from) : undefined,
-          to: value.to ? new Date(value.to) : undefined,
+          from: parseDate(value.from),
+          to: parseDate(value.to),
         };
       }
       return undefined;
@@ -1157,9 +1258,8 @@ export function DatePicker({
       return [];
     } else {
       if (!value) return undefined;
-      if (typeof value === 'string') {
-        const parsed = new Date(value);
-        return isNaN(parsed.getTime()) ? undefined : parsed;
+      if (typeof value === 'string' || value instanceof Date) {
+        return parseDate(value);
       }
       return undefined;
     }
@@ -1187,7 +1287,7 @@ export function DatePicker({
     }
   }, [mode, parsedValue]);
 
-  // Flush deferred onChange payloads when picker closes.
+  // Flush deferred onChange payloads when picker closes or unmounts.
   // This keeps multiple mode open during selection interactions.
   React.useEffect(() => {
     if (!open && pendingChangeRef.current !== null) {
@@ -1197,6 +1297,15 @@ export function DatePicker({
       pendingChangeRef.current = null;
     }
   }, [open, onChange]);
+
+  React.useEffect(() => {
+    return () => {
+      if (pendingChangeRef.current !== null) {
+        onChangeRef.current?.(pendingChangeRef.current);
+        pendingChangeRef.current = null;
+      }
+    };
+  }, []);
 
   // Close on click outside
   React.useEffect(() => {
@@ -1246,19 +1355,19 @@ export function DatePicker({
     if (mode === 'range') {
       if (!selectedRange?.from) return placeholder;
       if (!selectedRange.to) {
-        return selectedRange.from.toLocaleDateString();
+        return formatDate(selectedRange.from, format);
       }
-      return `${selectedRange.from.toLocaleDateString()} - ${selectedRange.to.toLocaleDateString()}`;
+      return `${formatDate(selectedRange.from, format)} - ${formatDate(selectedRange.to, format)}`;
     } else if (mode === 'multiple') {
       if (!selectedDates.length) return placeholder;
       if (selectedDates.length <= 2) {
-        return selectedDates.map((d) => d.toLocaleDateString()).join(', ');
+        return selectedDates.map((d) => formatDate(d, format)).join(', ');
       }
-      return `${selectedDates[0].toLocaleDateString()}, ${selectedDates[1].toLocaleDateString()} +${selectedDates.length - 2} more`;
+      return `${formatDate(selectedDates[0], format)}, ${formatDate(selectedDates[1], format)} +${selectedDates.length - 2} more`;
     } else {
-      return selectedDate ? selectedDate.toLocaleDateString() : placeholder;
+      return selectedDate ? formatDate(selectedDate, format) : placeholder;
     }
-  }, [mode, selectedDate, selectedRange, selectedDates, placeholder]);
+  }, [mode, selectedDate, selectedRange, selectedDates, placeholder, format]);
 
   // Handle single date selection
   const handleSingleSelect = (date: Date | undefined) => {
@@ -1463,12 +1572,15 @@ export function Combobox({
   const [search, setSearch] = React.useState('');
   const [dropdownSide, setDropdownSide] = React.useState<DropdownSide>('bottom');
   const [createdOptions, setCreatedOptions] = React.useState<ComboboxOption[]>([]);
+  const [highlightedIndex, setHighlightedIndex] = React.useState<number>(-1);
 
   const [internalValue, setInternalValue] = React.useState<string | string[]>(
     value !== undefined ? value : (multiselect ? [] : '')
   );
 
+  const listboxId = React.useId();
   const containerRef = React.useRef<HTMLDivElement>(null);
+  const triggerRef = React.useRef<HTMLDivElement>(null);
   const searchInputRef = React.useRef<HTMLInputElement>(null);
 
   const allOptions = React.useMemo(() => {
@@ -1481,6 +1593,7 @@ export function Combobox({
       requestAnimationFrame(() => searchInputRef.current?.focus());
     } else {
       setSearch('');
+      setHighlightedIndex(-1);
     }
   }, [open]);
 
@@ -1633,6 +1746,61 @@ export function Combobox({
     search.trim() !== '' &&
     !allOptions.some((o) => o.label.toLowerCase() === search.trim().toLowerCase());
 
+  const createCustomOption = () => {
+    const val = search.trim();
+    if (!val) return;
+    const newOption: ComboboxOption = { value: val, label: val };
+    setCreatedOptions((prev) => [...prev, newOption]);
+    handleSelect(val);
+    setSearch('');
+  };
+
+  const getNavigableIndices = (): number[] => {
+    const indices: number[] = [];
+    filteredOptions.forEach((opt, idx) => {
+      if (!opt.disabled) indices.push(idx);
+    });
+    if (showCreateOption) {
+      indices.push(filteredOptions.length);
+    }
+    return indices;
+  };
+
+  const handleDropdownKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      setOpen(false);
+      triggerRef.current?.focus();
+      return;
+    }
+
+    const navigable = getNavigableIndices();
+    if (navigable.length === 0) return;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      const currentPos = navigable.indexOf(highlightedIndex);
+      const nextPos = currentPos === -1 ? 0 : (currentPos + 1) % navigable.length;
+      setHighlightedIndex(navigable[nextPos]);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      const currentPos = navigable.indexOf(highlightedIndex);
+      const prevPos =
+        currentPos === -1 ? navigable.length - 1 : (currentPos - 1 + navigable.length) % navigable.length;
+      setHighlightedIndex(navigable[prevPos]);
+    } else if (e.key === 'Enter' && highlightedIndex >= 0) {
+      e.preventDefault();
+      if (highlightedIndex === filteredOptions.length && showCreateOption) {
+        createCustomOption();
+      } else if (filteredOptions[highlightedIndex] && !filteredOptions[highlightedIndex].disabled) {
+        handleSelect(filteredOptions[highlightedIndex].value);
+      }
+    }
+  };
+
+  const activeDescendantId =
+    open && highlightedIndex >= 0 ? `${listboxId}-option-${highlightedIndex}` : undefined;
+
   const comboboxElement = (
     <div
       ref={containerRef}
@@ -1647,16 +1815,34 @@ export function Combobox({
           <input type="hidden" name={name} value={(internalValue as string) || ''} />
         )
       )}
-      <button
+      <div
+        ref={triggerRef}
         id={id}
-        type="button"
-        disabled={disabled}
-        onClick={() => setOpen(!open)}
+        role="combobox"
+        tabIndex={disabled ? -1 : 0}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-controls={open ? listboxId : undefined}
+        aria-disabled={disabled || undefined}
+        data-disabled={disabled ? '' : undefined}
+        onClick={() => {
+          if (!disabled) setOpen(!open);
+        }}
+        onKeyDown={(e) => {
+          if (disabled) return;
+          if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') {
+            e.preventDefault();
+            setOpen(true);
+          } else if (e.key === 'Escape' && open) {
+            e.preventDefault();
+            setOpen(false);
+          }
+        }}
         className={cn(
-          'flex min-h-[2.5rem] w-full items-center justify-between rounded-md border bg-background px-3 py-2 text-sm',
+          'flex min-h-[2.5rem] w-full cursor-pointer items-center justify-between rounded-md border bg-background px-3 py-2 text-sm',
           'ring-offset-background placeholder:text-muted-foreground',
           'focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2',
-          'disabled:cursor-not-allowed disabled:opacity-50',
+          disabled && 'cursor-not-allowed opacity-50',
           error ? 'border-destructive' : 'border-input'
         )}
       >
@@ -1669,10 +1855,12 @@ export function Combobox({
                   key={val}
                   className="flex items-center gap-1 rounded bg-secondary px-1.5 py-0.5 text-xs font-medium text-secondary-foreground"
                 >
-                  {optLabel}
-                  <div
-                    role="button"
-                    className="ml-1 cursor-pointer rounded-full p-0.5 hover:bg-secondary-foreground/20"
+                  <span>{optLabel}</span>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    aria-label={`Remove ${optLabel}`}
+                    className="ml-1 cursor-pointer rounded-full p-0.5 hover:bg-secondary-foreground/20 focus:outline-none focus:ring-1 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
                     onClick={(e) => removeValue(e, val)}
                   >
                     <svg
@@ -1685,11 +1873,12 @@ export function Combobox({
                       strokeWidth="2"
                       strokeLinecap="round"
                       strokeLinejoin="round"
+                      aria-hidden="true"
                     >
                       <path d="M18 6 6 18" />
                       <path d="m6 6 12 12" />
                     </svg>
-                  </div>
+                  </button>
                 </div>
               );
             })}
@@ -1719,13 +1908,15 @@ export function Combobox({
           strokeLinecap="round"
           strokeLinejoin="round"
           className="ml-2 h-4 w-4 shrink-0 opacity-50"
+          aria-hidden="true"
         >
           <path d="m7 15 5 5 5-5" />
           <path d="m7 9 5-5 5 5" />
         </svg>
-      </button>
+      </div>
       {open && (
         <div
+          onKeyDown={handleDropdownKeyDown}
           className={cn(
             'absolute left-0 z-50 w-full rounded-md border bg-popover text-popover-foreground shadow-md',
             dropdownSide === 'top' ? 'bottom-full mb-2' : 'top-full mt-2'
@@ -1743,6 +1934,7 @@ export function Combobox({
               strokeLinecap="round"
               strokeLinejoin="round"
               className="mr-2 h-4 w-4 shrink-0 opacity-50"
+              aria-hidden="true"
             >
               <circle cx="11" cy="11" r="8" />
               <path d="m21 21-4.3-4.3" />
@@ -1751,30 +1943,45 @@ export function Combobox({
               ref={searchInputRef}
               type="text"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              aria-activedescendant={activeDescendantId}
+              aria-controls={listboxId}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setHighlightedIndex(-1);
+              }}
               placeholder={searchPlaceholder}
               className="flex h-10 w-full bg-transparent py-3 text-sm outline-none placeholder:text-muted-foreground"
             />
           </div>
-          <div className="max-h-[300px] overflow-y-auto p-1">
+          <div
+            id={listboxId}
+            role="listbox"
+            aria-multiselectable={multiselect || undefined}
+            className="max-h-[300px] overflow-y-auto p-1"
+          >
             {filteredOptions.length === 0 && !showCreateOption ? (
               <div className="py-6 text-center text-sm text-muted-foreground">
                 {emptyText}
               </div>
             ) : (
               <>
-                {filteredOptions.map((option) => {
+                {filteredOptions.map((option, idx) => {
                   const selected = isSelected(option.value);
+                  const isHighlighted = highlightedIndex === idx;
                   return (
                     <button
                       key={option.value}
+                      id={`${listboxId}-option-${idx}`}
                       type="button"
+                      role="option"
+                      aria-selected={selected}
+                      aria-disabled={option.disabled || undefined}
                       onClick={() => handleSelect(option.value)}
                       disabled={option.disabled}
                       className={cn(
                         'relative flex w-full select-none items-center rounded-sm pr-2 pl-1.5 py-1.5 text-sm outline-none',
                         'hover:bg-accent hover:text-accent-foreground',
-                        selected && 'bg-accent text-accent-foreground',
+                        (selected || isHighlighted) && 'bg-accent text-accent-foreground',
                         option.disabled && 'cursor-not-allowed opacity-50 hover:bg-transparent hover:text-inherit'
                       )}
                     >
@@ -1809,6 +2016,7 @@ export function Combobox({
                               strokeLinecap="round"
                               strokeLinejoin="round"
                               className="h-4 w-4"
+                              aria-hidden="true"
                             >
                               <polyline points="20 6 9 17 4 12" />
                             </svg>
@@ -1820,17 +2028,15 @@ export function Combobox({
                 })}
                 {showCreateOption && (
                   <button
+                    id={`${listboxId}-option-${filteredOptions.length}`}
                     type="button"
-                    onClick={() => {
-                      const val = search.trim();
-                      const newOption: ComboboxOption = { value: val, label: val };
-                      setCreatedOptions((prev) => [...prev, newOption]);
-                      handleSelect(val);
-                      setSearch('');
-                    }}
+                    role="option"
+                    aria-selected={false}
+                    onClick={createCustomOption}
                     className={cn(
                       'relative flex w-full select-none items-center rounded-sm pr-2 pl-1.5 py-1.5 text-sm outline-none',
-                      'hover:bg-accent hover:text-accent-foreground font-medium text-primary'
+                      'hover:bg-accent hover:text-accent-foreground font-medium text-primary',
+                      highlightedIndex === filteredOptions.length && 'bg-accent text-accent-foreground'
                     )}
                   >
                     <span className="flex min-w-0 flex-1 items-center gap-3 text-left">
@@ -1869,6 +2075,19 @@ export function Combobox({
 // InputOTP
 // ============================================================================
 
+interface InputOTPContextValue {
+  slots: string[];
+  maxLength: number;
+  disabled: boolean;
+  error?: string;
+  registerInput: (index: number, el: HTMLInputElement | null) => void;
+  onSlotChange: (index: number, rawValue: string) => void;
+  onSlotKeyDown: (index: number, e: React.KeyboardEvent<HTMLInputElement>) => void;
+  onSlotPaste: (index: number, e: React.ClipboardEvent<HTMLInputElement>) => void;
+}
+
+const InputOTPContext = React.createContext<InputOTPContextValue | null>(null);
+
 interface InputOTPProps {
   id?: string;
   className?: string;
@@ -1904,82 +2123,183 @@ export function InputOTP({
   children,
   'data-refast-id': dataRefastId,
 }: InputOTPProps): React.ReactElement<any> {
-  const [localValue, setLocalValue] = React.useState(value !== undefined ? value : '');
+  const safeMaxLength = Number.isFinite(maxLength) && maxLength > 0 ? Math.floor(maxLength) : 6;
+  const [slots, setSlots] = React.useState<string[]>(() =>
+    Array.from({ length: safeMaxLength }, (_, i) => (value !== undefined ? value[i] ?? '' : ''))
+  );
   const inputRefs = React.useRef<(HTMLInputElement | null)[]>([]);
+
+  const compiledPattern = React.useMemo(() => {
+    if (!pattern) return null;
+    try {
+      return new RegExp(pattern);
+    } catch {
+      console.warn(`[Refast] Invalid InputOTP pattern: ${pattern}`);
+      return null;
+    }
+  }, [pattern]);
 
   React.useEffect(() => {
     if (value !== undefined) {
-      setLocalValue(value);
+      setSlots(Array.from({ length: safeMaxLength }, (_, i) => value[i] ?? ''));
+    } else {
+      setSlots((prev) => Array.from({ length: safeMaxLength }, (_, i) => prev[i] ?? ''));
     }
-  }, [value]);
+  }, [value, safeMaxLength]);
 
   // Listen for force-value-sync events from update_props.
   React.useEffect(() => {
     return refastBus.on('refast:force-value-sync', ({ targetId, value: newValue }) => {
       if (targetId === id && newValue !== undefined) {
-        setLocalValue(newValue as string);
+        const str = String(newValue);
+        setSlots(Array.from({ length: safeMaxLength }, (_, i) => str[i] ?? ''));
       }
     });
-  }, [id]);
+  }, [id, safeMaxLength]);
 
-  const handleChange = (index: number, char: string) => {
-    if (pattern && char && !new RegExp(pattern).test(char)) return;
-    const newValue = localValue.split('');
-    newValue[index] = char;
-    const joined = newValue.join('').slice(0, maxLength);
-    setLocalValue(joined);
-    if (onChange) onChange(joined);
+  const localValue = slots.join('');
 
-    if (char && index < maxLength - 1) {
-      inputRefs.current[index + 1]?.focus();
-    }
+  const registerInput = React.useCallback((index: number, el: HTMLInputElement | null) => {
+    inputRefs.current[index] = el;
+  }, []);
 
-    if (joined.length === maxLength && onComplete) {
-      onComplete(joined);
-    }
-  };
+  const handleChange = React.useCallback(
+    (index: number, rawChar: string) => {
+      if (index < 0 || index >= safeMaxLength) return;
 
-  const handleKeyDown = (index: number, e: React.KeyboardEvent) => {
-    if (e.key === 'Backspace' && !localValue[index] && index > 0) {
-      inputRefs.current[index - 1]?.focus();
-    }
-  };
+      // Pad array to safeMaxLength before index assignment to avoid sparse array collapse
+      const nextSlots = Array.from({ length: safeMaxLength }, (_, i) => slots[i] ?? '');
+
+      if (rawChar === '') {
+        nextSlots[index] = '';
+        const joined = nextSlots.join('').slice(0, safeMaxLength);
+        setSlots(nextSlots);
+        onChange?.(joined);
+        return;
+      }
+
+      // If the slot already had a character and user typed one more character, extract the new character
+      let incoming = rawChar;
+      const existing = nextSlots[index];
+      if (existing && rawChar.length === 2) {
+        if (rawChar[0] === existing) {
+          incoming = rawChar[1];
+        } else if (rawChar[1] === existing) {
+          incoming = rawChar[0];
+        }
+      }
+
+      const validChars = Array.from(incoming).filter((c) => {
+        if (!compiledPattern) return true;
+        compiledPattern.lastIndex = 0;
+        return compiledPattern.test(c);
+      });
+
+      if (validChars.length === 0) return;
+
+      let lastWrittenIndex = index;
+      for (let offset = 0; offset < validChars.length && index + offset < safeMaxLength; offset++) {
+        nextSlots[index + offset] = validChars[offset];
+        lastWrittenIndex = index + offset;
+      }
+
+      const joined = nextSlots.join('').slice(0, safeMaxLength);
+      setSlots(nextSlots);
+      onChange?.(joined);
+
+      if (lastWrittenIndex < safeMaxLength - 1) {
+        inputRefs.current[lastWrittenIndex + 1]?.focus();
+      }
+
+      if (nextSlots.every((c) => c.length === 1) && onComplete) {
+        onComplete(joined);
+      }
+    },
+    [safeMaxLength, slots, compiledPattern, onChange, onComplete]
+  );
+
+  const handleKeyDown = React.useCallback(
+    (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (e.key === 'Backspace' && !slots[index] && index > 0) {
+        e.preventDefault();
+        inputRefs.current[index - 1]?.focus();
+      } else if (e.key === 'ArrowLeft' && index > 0) {
+        e.preventDefault();
+        inputRefs.current[index - 1]?.focus();
+      } else if (e.key === 'ArrowRight' && index < safeMaxLength - 1) {
+        e.preventDefault();
+        inputRefs.current[index + 1]?.focus();
+      }
+    },
+    [slots, safeMaxLength]
+  );
+
+  const handlePaste = React.useCallback(
+    (index: number, e: React.ClipboardEvent<HTMLInputElement>) => {
+      e.preventDefault();
+      const pasted = e.clipboardData?.getData('text') ?? '';
+      if (pasted) {
+        handleChange(index, pasted);
+      }
+    },
+    [handleChange]
+  );
+
+  const otpContextValue = React.useMemo<InputOTPContextValue>(
+    () => ({
+      slots,
+      maxLength: safeMaxLength,
+      disabled,
+      error,
+      registerInput,
+      onSlotChange: handleChange,
+      onSlotKeyDown: handleKeyDown,
+      onSlotPaste: handlePaste,
+    }),
+    [slots, safeMaxLength, disabled, error, registerInput, handleChange, handleKeyDown, handlePaste]
+  );
 
   // The OTP input element
-  const inputOTPElement = children ? (
-    <div
-      id={id}
-      className={cn('flex items-center gap-2', className)}
-    >
-      {name && <input type="hidden" name={name} value={localValue} />}
-      {children}
-    </div>
-  ) : (
-    <div
-      id={id}
-      className={cn('flex items-center gap-2', className)}
-    >
-      {name && <input type="hidden" name={name} value={localValue} />}
-      {Array.from({ length: maxLength }).map((_, index) => (
-        <input
-          key={index}
-          ref={(el) => { inputRefs.current[index] = el; }}
-          type="text"
-          inputMode="numeric"
-          maxLength={1}
-          value={localValue[index] || ''}
-          disabled={disabled}
-          onChange={(e) => handleChange(index, e.target.value)}
-          onKeyDown={(e) => handleKeyDown(index, e)}
-          className={cn(
-            'h-10 w-10 rounded-md border bg-background text-center text-sm',
-            'focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2',
-            'disabled:cursor-not-allowed disabled:opacity-50',
-            error ? 'border-destructive' : 'border-input'
-          )}
-        />
-      ))}
-    </div>
+  const inputOTPElement = (
+    <InputOTPContext.Provider value={otpContextValue}>
+      {children ? (
+        <div
+          id={id}
+          className={cn('flex items-center gap-2', className)}
+        >
+          {name && <input type="hidden" name={name} value={localValue} />}
+          {children}
+        </div>
+      ) : (
+        <div
+          id={id}
+          className={cn('flex items-center gap-2', className)}
+        >
+          {name && <input type="hidden" name={name} value={localValue} />}
+          {Array.from({ length: safeMaxLength }).map((_, index) => (
+            <input
+              key={index}
+              ref={(el) => registerInput(index, el)}
+              type="text"
+              inputMode="numeric"
+              maxLength={safeMaxLength}
+              value={slots[index] || ''}
+              disabled={disabled}
+              aria-label={`Digit ${index + 1}`}
+              onChange={(e) => handleChange(index, e.target.value)}
+              onKeyDown={(e) => handleKeyDown(index, e)}
+              onPaste={(e) => handlePaste(index, e)}
+              className={cn(
+                'h-10 w-10 rounded-md border bg-background text-center text-sm',
+                'focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2',
+                'disabled:cursor-not-allowed disabled:opacity-50',
+                error ? 'border-destructive' : 'border-input'
+              )}
+            />
+          ))}
+        </div>
+      )}
+    </InputOTPContext.Provider>
   );
 
   // Wrap with InputWrapper if label, description, or error is provided
@@ -2035,21 +2355,41 @@ interface InputOTPSlotProps {
 export function InputOTPSlot({
   id,
   className,
-  index: _index,
+  index,
   'data-refast-id': dataRefastId,
 }: InputOTPSlotProps): React.ReactElement<any> {
+  const ctx = React.useContext(InputOTPContext);
+  const slotValue = ctx && index >= 0 && index < ctx.maxLength ? (ctx.slots[index] ?? '') : '';
+
   return (
     <div
       id={id}
       className={cn(
         'relative flex h-10 w-10 items-center justify-center border-y border-r border-input text-sm transition-all',
         'first:rounded-l-md first:border-l last:rounded-r-md',
+        'focus-within:z-10 focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2',
+        ctx?.error && 'border-destructive',
         className
       )}
       data-refast-id={dataRefastId}
     >
-      {/* Slot placeholder - actual value comes from parent InputOTP */}
-      <span className="text-muted-foreground">-</span>
+      {ctx ? (
+        <input
+          ref={(el) => ctx.registerInput(index, el)}
+          type="text"
+          inputMode="numeric"
+          maxLength={ctx.maxLength}
+          value={slotValue}
+          disabled={ctx.disabled}
+          aria-label={`Digit ${index + 1}`}
+          onChange={(e) => ctx.onSlotChange(index, e.target.value)}
+          onKeyDown={(e) => ctx.onSlotKeyDown(index, e)}
+          onPaste={(e) => ctx.onSlotPaste(index, e)}
+          className="h-full w-full bg-transparent text-center text-sm outline-none disabled:cursor-not-allowed disabled:opacity-50"
+        />
+      ) : (
+        <span className="text-muted-foreground">-</span>
+      )}
     </div>
   );
 }

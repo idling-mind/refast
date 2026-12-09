@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from refast.components.base import Component
+from refast.components.base import Component, serialize_action
 
 
 class Timer(Component):
@@ -66,7 +66,7 @@ class Timer(Component):
         }
 
         if self.on_tick:
-            props["on_tick"] = self.on_tick.serialize()
+            props["on_tick"] = serialize_action(self.on_tick)
 
         props.update(self._serialize_extra_props())
 

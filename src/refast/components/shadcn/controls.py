@@ -2,7 +2,7 @@
 
 from typing import Any, Literal, NotRequired, TypedDict
 
-from refast.components.base import ChildrenType, Component, ComponentSize
+from refast.components.base import ChildrenType, Component, ComponentSize, serialize_action
 
 
 class Switch(Component):
@@ -56,7 +56,7 @@ class Switch(Component):
         }
 
         if self.on_checked_change:
-            props["on_checked_change"] = self.on_checked_change.serialize()
+            props["on_checked_change"] = serialize_action(self.on_checked_change)
 
         if self.checked is not None:
             props["checked"] = self.checked
@@ -157,10 +157,10 @@ class Slider(Component):
         }
 
         if self.on_value_change:
-            props["on_value_change"] = self.on_value_change.serialize()
+            props["on_value_change"] = serialize_action(self.on_value_change)
 
         if self.on_value_commit:
-            props["on_value_commit"] = self.on_value_commit.serialize()
+            props["on_value_commit"] = serialize_action(self.on_value_commit)
 
         if self.value is not None:
             props["value"] = self.value
@@ -241,7 +241,7 @@ class Toggle(Component):
         if self.default_pressed:
             props["default_pressed"] = self.default_pressed
         if self.on_pressed_change:
-            props["on_pressed_change"] = self.on_pressed_change.serialize()
+            props["on_pressed_change"] = serialize_action(self.on_pressed_change)
 
         return {
             "type": self.component_type,
@@ -325,7 +325,7 @@ class ToggleGroup(Component):
         if self.value is not None:
             props["value"] = self._convert_dict_to_list(self.value)
         if self.on_value_change:
-            props["on_value_change"] = self.on_value_change.serialize()
+            props["on_value_change"] = serialize_action(self.on_value_change)
 
         return {
             "type": self.component_type,
@@ -509,9 +509,9 @@ class Calendar(Component):
             **self._serialize_extra_props(),
         }
         if self.on_select:
-            props["on_select"] = self.on_select.serialize()
+            props["on_select"] = serialize_action(self.on_select)
         if self.on_month_change:
-            props["on_month_change"] = self.on_month_change.serialize()
+            props["on_month_change"] = serialize_action(self.on_month_change)
         return {
             "type": self.component_type,
             "id": self.id,
@@ -670,7 +670,7 @@ class DatePicker(Component):
             **self._serialize_extra_props(),
         }
         if self.on_change:
-            props["on_change"] = self.on_change.serialize()
+            props["on_change"] = serialize_action(self.on_change)
         return {
             "type": self.component_type,
             "id": self.id,
@@ -824,7 +824,7 @@ class Combobox(Component):
             **self._serialize_extra_props(),
         }
         if self.on_select:
-            props["on_select"] = self.on_select.serialize()
+            props["on_select"] = serialize_action(self.on_select)
         return {
             "type": self.component_type,
             "id": self.id,
@@ -950,9 +950,9 @@ class InputOTP(Component):
             **self._serialize_extra_props(),
         }
         if self.on_change:
-            props["on_change"] = self.on_change.serialize()
+            props["on_change"] = serialize_action(self.on_change)
         if self.on_complete:
-            props["on_complete"] = self.on_complete.serialize()
+            props["on_complete"] = serialize_action(self.on_complete)
         return {
             "type": self.component_type,
             "id": self.id,

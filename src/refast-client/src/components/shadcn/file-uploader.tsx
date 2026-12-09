@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { cn } from '../../utils';
 import { Icon } from './icon';
 
@@ -56,12 +56,40 @@ interface FileUploaderProps {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 B';
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   const k = 1024;
-  const sizes = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  const sizes = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+  const i = Math.max(0, Math.min(Math.floor(Math.log(bytes) / Math.log(k)), sizes.length - 1));
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
+}
+
+/**
+ * Check whether a File matches an HTML `accept` attribute value
+ * (comma-separated MIME types, wildcards like `image/*`, or `.ext` extensions).
+ */
+export function matchesAccept(file: File, accept: string): boolean {
+  const tokens = accept
+    .split(',')
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean);
+  if (tokens.length === 0) return true;
+
+  const fileName = (file.name || '').toLowerCase();
+  const fileType = (file.type || '').toLowerCase();
+
+  for (const token of tokens) {
+    if (token === '*/*') return true;
+    if (token.startsWith('.')) {
+      if (fileName.endsWith(token)) return true;
+    } else if (token.endsWith('/*')) {
+      const prefix = token.slice(0, -1); // e.g. "image/"
+      if (fileType.startsWith(prefix)) return true;
+    } else {
+      if (fileType === token) return true;
+    }
+  }
+  return false;
 }
 
 function toPendingFileInfo(file: File): PendingFileInfo {
@@ -206,6 +234,26 @@ export const FileUploader: React.FC<FileUploaderProps> = ({
   const [isDragOver, setIsDragOver] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const entriesRef = useRef<FileEntry[]>([]);
+  const activeXhrsRef = useRef<Map<string, XMLHttpRequest>>(new Map());
+  const cancelledIdsRef = useRef<Set<string>>(new Set());
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    const xhrs = activeXhrsRef.current;
+    return () => {
+      isMountedRef.current = false;
+      xhrs.forEach((xhr) => {
+        try {
+          xhr.abort?.();
+        } catch {
+          // ignore abort errors
+        }
+      });
+      xhrs.clear();
+    };
+  }, []);
 
   // ── File validation ──────────────────────────────────────────────────────
 
@@ -214,15 +262,25 @@ export const FileUploader: React.FC<FileUploaderProps> = ({
       const errors: string[] = [];
       let valid = files;
 
+      if (accept) {
+        const rejected = valid.filter((f) => !matchesAccept(f, accept));
+        if (rejected.length > 0) {
+          errors.push(
+            `${rejected.map((f) => f.name).join(', ')} ${rejected.length === 1 ? 'is' : 'are'} not an accepted file type (${accept}).`,
+          );
+          valid = valid.filter((f) => matchesAccept(f, accept));
+        }
+      }
+
       if (maxFiles !== undefined) {
         const remaining = maxFiles - currentCount;
         if (remaining <= 0) {
           errors.push(`Maximum ${maxFiles} file${maxFiles !== 1 ? 's' : ''} allowed.`);
           return { valid: [], errors };
         }
-        if (files.length > remaining) {
+        if (valid.length > remaining) {
           errors.push(`Maximum ${maxFiles} file${maxFiles !== 1 ? 's' : ''} allowed.`);
-          valid = files.slice(0, remaining);
+          valid = valid.slice(0, remaining);
         }
       }
 
@@ -238,7 +296,7 @@ export const FileUploader: React.FC<FileUploaderProps> = ({
 
       return { valid, errors };
     },
-    [maxFiles, maxSize],
+    [accept, maxFiles, maxSize],
   );
 
   // ── Upload via XHR ────────────────────────────────────────────────────────
@@ -246,20 +304,57 @@ export const FileUploader: React.FC<FileUploaderProps> = ({
   const uploadEntry = useCallback(
     (entry: FileEntry): Promise<UploadedFileInfo> => {
       return new Promise((resolve, reject) => {
+        if (!isMountedRef.current || cancelledIdsRef.current.has(entry.localId)) {
+          const abortErr = new Error('Upload cancelled');
+          abortErr.name = 'AbortError';
+          reject(abortErr);
+          return;
+        }
+
         const xhr = new XMLHttpRequest();
         const formData = new FormData();
         formData.append('files', entry.file);
 
-        xhr.upload.onprogress = (e) => {
-          if (e.lengthComputable) {
-            const percent = Math.round((e.loaded / e.total) * 100);
-            setEntries((prev) =>
-              prev.map((en) => (en.localId === entry.localId ? { ...en, progress: percent } : en)),
-            );
+        activeXhrsRef.current.set(entry.localId, xhr);
+
+        const cleanupXhr = () => {
+          if (activeXhrsRef.current.get(entry.localId) === xhr) {
+            activeXhrsRef.current.delete(entry.localId);
           }
         };
 
+        const isCancelledOrUnmounted = () =>
+          !isMountedRef.current || cancelledIdsRef.current.has(entry.localId);
+
+        xhr.upload.onprogress = (e) => {
+          if (isCancelledOrUnmounted()) return;
+          if (e.lengthComputable && e.total > 0) {
+            const percent = Math.round((e.loaded / e.total) * 100);
+            setEntries((prev) => {
+              const next = prev.map((en) =>
+                en.localId === entry.localId ? { ...en, progress: percent } : en,
+              );
+              entriesRef.current = next;
+              return next;
+            });
+          }
+        };
+
+        xhr.onabort = () => {
+          cleanupXhr();
+          const abortErr = new Error('Upload cancelled');
+          abortErr.name = 'AbortError';
+          reject(abortErr);
+        };
+
         xhr.onload = () => {
+          cleanupXhr();
+          if (isCancelledOrUnmounted()) {
+            const abortErr = new Error('Upload cancelled');
+            abortErr.name = 'AbortError';
+            reject(abortErr);
+            return;
+          }
           if (xhr.status >= 200 && xhr.status < 300) {
             try {
               const resp: { files: UploadedFileInfo[] } = JSON.parse(xhr.responseText);
@@ -267,21 +362,25 @@ export const FileUploader: React.FC<FileUploaderProps> = ({
                 throw new Error('Empty files array in server response');
               }
               const uploaded = resp.files[0];
-              setEntries((prev) =>
-                prev.map((en) =>
+              setEntries((prev) => {
+                const next = prev.map((en) =>
                   en.localId === entry.localId
-                    ? { ...en, status: 'complete', progress: 100, uploadedInfo: uploaded }
+                    ? { ...en, status: 'complete' as FileStatus, progress: 100, uploadedInfo: uploaded }
                     : en,
-                ),
-              );
+                );
+                entriesRef.current = next;
+                return next;
+              });
               resolve(uploaded);
             } catch {
               const msg = 'Invalid server response';
-              setEntries((prev) =>
-                prev.map((en) =>
-                  en.localId === entry.localId ? { ...en, status: 'error', error: msg } : en,
-                ),
-              );
+              setEntries((prev) => {
+                const next = prev.map((en) =>
+                  en.localId === entry.localId ? { ...en, status: 'error' as FileStatus, error: msg } : en,
+                );
+                entriesRef.current = next;
+                return next;
+              });
               reject(new Error(msg));
             }
           } else {
@@ -292,22 +391,33 @@ export const FileUploader: React.FC<FileUploaderProps> = ({
             } catch {
               // ignore parse errors
             }
-            setEntries((prev) =>
-              prev.map((en) =>
-                en.localId === entry.localId ? { ...en, status: 'error', error: msg } : en,
-              ),
-            );
+            setEntries((prev) => {
+              const next = prev.map((en) =>
+                en.localId === entry.localId ? { ...en, status: 'error' as FileStatus, error: msg } : en,
+              );
+              entriesRef.current = next;
+              return next;
+            });
             reject(new Error(msg));
           }
         };
 
         xhr.onerror = () => {
+          cleanupXhr();
+          if (isCancelledOrUnmounted()) {
+            const abortErr = new Error('Upload cancelled');
+            abortErr.name = 'AbortError';
+            reject(abortErr);
+            return;
+          }
           const msg = 'Network error during upload';
-          setEntries((prev) =>
-            prev.map((en) =>
-              en.localId === entry.localId ? { ...en, status: 'error', error: msg } : en,
-            ),
-          );
+          setEntries((prev) => {
+            const next = prev.map((en) =>
+              en.localId === entry.localId ? { ...en, status: 'error' as FileStatus, error: msg } : en,
+            );
+            entriesRef.current = next;
+            return next;
+          });
           reject(new Error(msg));
         };
 
@@ -339,11 +449,27 @@ export const FileUploader: React.FC<FileUploaderProps> = ({
       }
 
       const fileArr = Array.from(rawFiles);
-      const { valid, errors } = validateFiles(fileArr, entries.length);
+      const currentCount = multiple ? entriesRef.current.length : 0;
+      const { valid, errors } = validateFiles(fileArr, currentCount);
 
       if (errors.length > 0) {
         setLocalError(errors.join(' '));
         if (valid.length === 0) return;
+      }
+
+      // If single-file mode, cancel and abort any previously in-flight uploads
+      if (!multiple) {
+        for (const existing of entriesRef.current) {
+          cancelledIdsRef.current.add(existing.localId);
+        }
+        activeXhrsRef.current.forEach((xhr) => {
+          try {
+            xhr.abort?.();
+          } catch {
+            // ignore abort errors
+          }
+        });
+        activeXhrsRef.current.clear();
       }
 
       const newEntries: FileEntry[] = valid.map((file) => ({
@@ -353,8 +479,9 @@ export const FileUploader: React.FC<FileUploaderProps> = ({
         progress: 0,
       }));
 
-      const combined = multiple ? [...entries, ...newEntries] : newEntries;
-      setEntries(combined);
+      // Synchronously update ref before React commit so rapid drops see the updated count
+      entriesRef.current = multiple ? [...entriesRef.current, ...newEntries] : newEntries;
+      setEntries((prev) => (multiple ? [...prev, ...newEntries] : newEntries));
 
       onSelect?.({ files: valid.map(toPendingFileInfo) });
 
@@ -362,20 +489,35 @@ export const FileUploader: React.FC<FileUploaderProps> = ({
 
       // Mark as uploading
       const uploadingEntries = newEntries.map((e) => ({ ...e, status: 'uploading' as FileStatus }));
-      setEntries((prev) => {
-        const ids = new Set(uploadingEntries.map((e) => e.localId));
-        return prev.map((e) => (ids.has(e.localId) ? { ...e, status: 'uploading' } : e));
-      });
+      const uploadingIds = new Set(uploadingEntries.map((e) => e.localId));
+      entriesRef.current = entriesRef.current.map((e) =>
+        uploadingIds.has(e.localId) ? { ...e, status: 'uploading' } : e,
+      );
+      setEntries((prev) =>
+        prev.map((e) => (uploadingIds.has(e.localId) ? { ...e, status: 'uploading' } : e)),
+      );
 
       onUploadStart?.({ files: valid.map(toPendingFileInfo) });
 
       // Upload each file
       const results: UploadedFileInfo[] = [];
       for (const entry of uploadingEntries) {
+        if (!isMountedRef.current || cancelledIdsRef.current.has(entry.localId)) {
+          continue;
+        }
         try {
           const info = await uploadEntry(entry);
-          results.push(info);
+          if (isMountedRef.current && !cancelledIdsRef.current.has(entry.localId)) {
+            results.push(info);
+          }
         } catch (err) {
+          const isAborted =
+            (err instanceof Error && err.name === 'AbortError') ||
+            !isMountedRef.current ||
+            cancelledIdsRef.current.has(entry.localId);
+          if (isAborted) {
+            continue;
+          }
           const message = err instanceof Error ? err.message : 'Upload failed';
           onUploadError?.({
             error: message,
@@ -384,17 +526,28 @@ export const FileUploader: React.FC<FileUploaderProps> = ({
         }
       }
 
-      if (results.length > 0) {
+      if (results.length > 0 && isMountedRef.current) {
         onUploadComplete?.({ files: results });
       }
     },
-    [disabled, entries, multiple, validateFiles, uploadEntry, onSelect, onUploadStart, onUploadComplete, onUploadError],
+    [disabled, multiple, uploadUrl, validateFiles, uploadEntry, onSelect, onUploadStart, onUploadComplete, onUploadError],
   );
 
   // ── Remove a file ────────────────────────────────────────────────────────
 
   const handleRemove = useCallback(
     (entry: FileEntry) => {
+      cancelledIdsRef.current.add(entry.localId);
+      const xhr = activeXhrsRef.current.get(entry.localId);
+      if (xhr) {
+        activeXhrsRef.current.delete(entry.localId);
+        try {
+          xhr.abort?.();
+        } catch {
+          // ignore abort errors
+        }
+      }
+      entriesRef.current = entriesRef.current.filter((e) => e.localId !== entry.localId);
       setEntries((prev) => prev.filter((e) => e.localId !== entry.localId));
       onRemove?.({ file: toPendingFileInfo(entry.file) });
     },

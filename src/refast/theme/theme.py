@@ -21,10 +21,38 @@ Example:
 
 from __future__ import annotations
 
+import re
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
+
+_CSS_PROP_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
+_DANGEROUS_CSS_VALUE_RE = re.compile(
+    r"[{}<>\\;\r\n]|/\*|\*/|url\s*\(|@import|expression\s*\(|</style",
+    re.IGNORECASE,
+)
+
+
+def _validate_css_prop_name(name: str) -> str:
+    """Validate that a CSS custom property name contains only safe identifier chars."""
+    if not _CSS_PROP_NAME_RE.fullmatch(name):
+        raise ValueError(
+            f"Invalid CSS custom property name {name!r}: must match ^[a-zA-Z0-9_-]+$"
+        )
+    return name
+
+
+def _validate_css_value(value: Any, field_name: str = "value") -> Any:
+    """Reject CSS values containing HTML/CSS breakout or injection sequences."""
+    if value is None:
+        return None
+    value_str = value if isinstance(value, str) else str(value)
+    if _DANGEROUS_CSS_VALUE_RE.search(value_str):
+        raise ValueError(
+            f"Unsafe CSS value for {field_name!r}: contains forbidden CSS or HTML tokens"
+        )
+    return value
 
 
 class ThemeMode(StrEnum):
@@ -92,7 +120,24 @@ class ThemeColors(BaseModel):
     model_config = {
         "populate_by_name": True,
         "extra": "allow",
+        "validate_assignment": True,
     }
+
+    @model_validator(mode="after")
+    def _validate_css_tokens(self) -> ThemeColors:
+        """Validate all declared and extra CSS variable names and values."""
+        for field_name in self.__class__.model_fields:
+            value = getattr(self, field_name)
+            if value is not None:
+                _validate_css_value(value, field_name)
+
+        if self.model_extra:
+            for extra_name, extra_val in self.model_extra.items():
+                _validate_css_prop_name(extra_name)
+                if extra_val is not None:
+                    _validate_css_value(extra_val, extra_name)
+
+        return self
 
     def to_css_vars(self) -> dict[str, str]:
         """
@@ -108,6 +153,7 @@ class ThemeColors(BaseModel):
             value = getattr(self, field_name)
             if value is None:
                 continue
+            _validate_css_value(value, field_name)
             # Use the alias (with dashes) if available, otherwise convert underscores
             css_name = field_info.alias if field_info.alias else field_name.replace("_", "-")
             result[f"--{css_name}"] = value
@@ -117,6 +163,8 @@ class ThemeColors(BaseModel):
             for extra_name, extra_val in self.model_extra.items():
                 if extra_val is None:
                     continue
+                _validate_css_prop_name(extra_name)
+                _validate_css_value(extra_val, extra_name)
                 css_name = extra_name.replace("_", "-")
                 result[f"--{css_name}"] = str(extra_val)
 
@@ -149,6 +197,18 @@ class Theme(BaseModel):
     radius: str | None = None
     default_mode: ThemeMode = ThemeMode.LIGHT
 
+    model_config = {
+        "validate_assignment": True,
+    }
+
+    @field_validator("font_family", "radius")
+    @classmethod
+    def _validate_theme_tokens(cls, value: str | None, info: ValidationInfo) -> str | None:
+        """Validate ``font_family`` and ``radius`` against CSS injection tokens."""
+        if value is not None:
+            _validate_css_value(value, info.field_name or "theme_token")
+        return value
+
     def to_css_variables(self) -> str:
         """
         Generate a ``<style>`` block containing CSS variable overrides.
@@ -164,6 +224,7 @@ class Theme(BaseModel):
         # Light mode overrides → :root
         light_vars = self.light.to_css_vars()
         if self.radius is not None:
+            _validate_css_value(self.radius, "radius")
             light_vars["--radius"] = self.radius
         if light_vars:
             lines.append(":root {")
@@ -174,6 +235,7 @@ class Theme(BaseModel):
         # Dark mode overrides → .dark
         dark_vars = self.dark.to_css_vars()
         if self.radius is not None and "--radius" not in dark_vars:
+            _validate_css_value(self.radius, "radius")
             dark_vars["--radius"] = self.radius
         if dark_vars:
             lines.append(".dark {")
@@ -183,6 +245,7 @@ class Theme(BaseModel):
 
         # Font family → body override
         if self.font_family is not None:
+            _validate_css_value(self.font_family, "font_family")
             lines.append(f"body {{ font-family: {self.font_family}; }}")
 
         return "\n".join(lines)

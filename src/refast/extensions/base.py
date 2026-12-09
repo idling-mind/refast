@@ -65,8 +65,8 @@ class Extension(ABC):
     description: str = ""
 
     # Static assets to inject into HTML (relative to static_path)
-    scripts: list[str] = []  # JavaScript files
-    styles: list[str] = []  # CSS files
+    scripts: list[str] | tuple[str, ...] = ()  # JavaScript files
+    styles: list[str] | tuple[str, ...] = ()  # CSS files
 
     def __init__(self) -> None:
         """Initialize the extension."""
@@ -74,6 +74,12 @@ class Extension(ABC):
             raise ValueError(
                 f"Extension class {self.__class__.__name__} must define a 'name' attribute"
             )
+        # Ensure each instance has independent mutable lists rather than sharing
+        # class-level defaults (skipping if subclass defines them as @property).
+        if not isinstance(getattr(type(self), "scripts", None), property):
+            self.scripts = list(self.scripts)
+        if not isinstance(getattr(type(self), "styles", None), property):
+            self.styles = list(self.styles)
 
     @property
     def static_path(self) -> Path | None:
@@ -139,13 +145,31 @@ class Extension(ABC):
             filename: The filename relative to static_path.
 
         Returns:
-            Full path to the file, or None if not found.
+            Full path to the file, or None if not found or invalid.
         """
-        if self.static_path is None:
+        if (
+            self.static_path is None
+            or not isinstance(filename, str)
+            or not filename
+            or "\x00" in filename
+            or "\\" in filename
+            or filename.startswith("/")
+        ):
             return None
-        file_path = self.static_path / filename
-        if file_path.exists() and file_path.is_file():
-            return file_path
+
+        candidate = Path(filename)
+        if candidate.is_absolute() or ".." in candidate.parts:
+            return None
+
+        try:
+            base = self.static_path.resolve()
+            target = (base / filename).resolve()
+            target.relative_to(base)
+        except (ValueError, OSError):
+            return None
+
+        if target.exists() and target.is_file():
+            return target
         return None
 
     def validate(self) -> list[str]:
@@ -172,10 +196,10 @@ class Extension(ABC):
                 )
             else:
                 for script in self.scripts:
-                    if not (self.static_path / script).exists():
+                    if self.get_static_file_path(script) is None:
                         errors.append(f"Extension '{self.name}' script not found: {script}")
                 for style in self.styles:
-                    if not (self.static_path / style).exists():
+                    if self.get_static_file_path(style) is None:
                         errors.append(f"Extension '{self.name}' style not found: {style}")
 
         return errors

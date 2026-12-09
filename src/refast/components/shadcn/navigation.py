@@ -2,8 +2,9 @@
 
 from typing import Any, Literal
 
-from refast.components.base import ChildrenType, Component
+from refast.components.base import ChildrenType, Component, serialize_action
 from refast.components.shadcn.icon import Icon
+from refast.utils.url import sanitize_url
 
 
 class Breadcrumb(Component):
@@ -152,7 +153,7 @@ class BreadcrumbLink(Component):
             extra_props=extra_props,
         )
         self.label = label
-        self.href = href
+        self.href = sanitize_url(href) or "#"
         self.current = current
         self.on_click = on_click
 
@@ -163,7 +164,7 @@ class BreadcrumbLink(Component):
             "props": {
                 "href": self.href,
                 "current": self.current,
-                "on_click": self.on_click.serialize() if self.on_click else None,
+                "on_click": serialize_action(self.on_click),
                 "class_name": self.class_name,
                 **self._serialize_extra_props(),
             },
@@ -500,7 +501,7 @@ class NavigationMenuLink(Component):
             extra_props=extra_props,
         )
         self.label = label
-        self.href = href
+        self.href = sanitize_url(href) or "#"
         self.active = active
         self.on_click = on_click
 
@@ -511,7 +512,7 @@ class NavigationMenuLink(Component):
             "props": {
                 "href": self.href,
                 "active": self.active,
-                "onClick": self.on_click.serialize() if self.on_click else None,
+                "onClick": serialize_action(self.on_click),
                 "class_name": self.class_name,
                 **self._serialize_extra_props(),
             },
@@ -668,7 +669,7 @@ class PaginationLink(Component):
             extra_props=extra_props,
         )
         self.label = label
-        self.href = href
+        self.href = sanitize_url(href) or "#"
         self.active = active
         self.on_click = on_click
 
@@ -679,7 +680,7 @@ class PaginationLink(Component):
             "props": {
                 "href": self.href,
                 "active": self.active,
-                "onClick": self.on_click.serialize() if self.on_click else None,
+                "onClick": serialize_action(self.on_click),
                 "class_name": self.class_name,
                 **self._serialize_extra_props(),
             },
@@ -709,7 +710,7 @@ class PaginationPrevious(Component):
             parent_style=parent_style,
             extra_props=extra_props,
         )
-        self.href = href
+        self.href = sanitize_url(href) or "#"
         self.on_click = on_click
 
     def render(self) -> dict[str, Any]:
@@ -718,7 +719,7 @@ class PaginationPrevious(Component):
             "id": self.id,
             "props": {
                 "href": self.href,
-                "onClick": self.on_click.serialize() if self.on_click else None,
+                "onClick": serialize_action(self.on_click),
                 "class_name": self.class_name,
                 **self._serialize_extra_props(),
             },
@@ -748,7 +749,7 @@ class PaginationNext(Component):
             parent_style=parent_style,
             extra_props=extra_props,
         )
-        self.href = href
+        self.href = sanitize_url(href) or "#"
         self.on_click = on_click
 
     def render(self) -> dict[str, Any]:
@@ -757,7 +758,7 @@ class PaginationNext(Component):
             "id": self.id,
             "props": {
                 "href": self.href,
-                "onClick": self.on_click.serialize() if self.on_click else None,
+                "onClick": serialize_action(self.on_click),
                 "class_name": self.class_name,
                 **self._serialize_extra_props(),
             },
@@ -875,10 +876,12 @@ class MenubarMenu(Component):
             parent_style=parent_style,
             extra_props=extra_props,
         )
-        if trigger and content:
-            self._children = [trigger, content]
-        elif children:
-            self._children = children
+        if trigger is not None:
+            self.add_children(trigger)
+        if content is not None:
+            self.add_children(content)
+        if children is not None:
+            self.add_children(children)
 
     def render(self) -> dict[str, Any]:
         return {
@@ -1004,7 +1007,7 @@ class MenubarItem(Component):
             "props": {
                 "shortcut": self.shortcut,
                 "disabled": self.disabled,
-                "on_select": self.on_select.serialize() if self.on_select else None,
+                "on_select": serialize_action(self.on_select),
                 "class_name": self.class_name,
                 **self._serialize_extra_props(),
             },
@@ -1081,9 +1084,7 @@ class MenubarCheckboxItem(Component):
             "props": {
                 "checked": self.checked,
                 "disabled": self.disabled,
-                "onCheckedChange": self.on_checked_change.serialize()
-                if self.on_checked_change
-                else None,
+                "onCheckedChange": serialize_action(self.on_checked_change),
                 "class_name": self.class_name,
                 **self._serialize_extra_props(),
             },
@@ -1124,7 +1125,7 @@ class MenubarRadioGroup(Component):
             "id": self.id,
             "props": {
                 "value": self.value,
-                "onValueChange": self.on_value_change.serialize() if self.on_value_change else None,
+                "onValueChange": serialize_action(self.on_value_change),
                 "class_name": self.class_name,
                 **self._serialize_extra_props(),
             },
@@ -1369,7 +1370,7 @@ class CommandInput(Component):
             "props": {
                 "placeholder": self.placeholder,
                 "value": self.value,
-                "onValueChange": self.on_value_change.serialize() if self.on_value_change else None,
+                "onValueChange": serialize_action(self.on_value_change),
                 "class_name": self.class_name,
                 **self._serialize_extra_props(),
             },
@@ -1524,7 +1525,7 @@ class CommandItem(Component):
                 "icon": self.icon,
                 "value": self.value,
                 "disabled": self.disabled,
-                "on_select": self.on_select.serialize() if self.on_select else None,
+                "on_select": serialize_action(self.on_select),
                 "class_name": self.class_name,
                 **self._serialize_extra_props(),
             },
@@ -2146,7 +2147,7 @@ class SidebarGroupAction(Component):
             "id": self.id,
             "props": {
                 "title": self.title,
-                "onClick": self.on_click.serialize() if self.on_click else None,
+                "onClick": serialize_action(self.on_click),
                 "class_name": self.class_name,
                 **self._serialize_extra_props(),
             },
@@ -2355,7 +2356,7 @@ class SidebarMenuButton(Component):
         self.is_active = is_active
         self.variant = variant
         self.size = size
-        self.href = href
+        self.href = sanitize_url(href) if href is not None else None
         self.on_click = on_click
 
     def render(self) -> dict[str, Any]:
@@ -2368,7 +2369,7 @@ class SidebarMenuButton(Component):
                 "variant": self.variant,
                 "size": self.size,
                 "href": self.href,
-                "onClick": self.on_click.serialize() if self.on_click else None,
+                "onClick": serialize_action(self.on_click),
                 "class_name": self.class_name,
                 **self._serialize_extra_props(),
             },
@@ -2435,7 +2436,7 @@ class SidebarMenuAction(Component):
             "id": self.id,
             "props": {
                 "showOnHover": self.show_on_hover,
-                "onClick": self.on_click.serialize() if self.on_click else None,
+                "onClick": serialize_action(self.on_click),
                 "class_name": self.class_name,
                 **self._serialize_extra_props(),
             },
@@ -2616,7 +2617,7 @@ class SidebarMenuSubButton(Component):
         self.label = label
         self.is_active = is_active
         self.size = size
-        self.href = href
+        self.href = sanitize_url(href) if href is not None else None
         self.on_click = on_click
 
     def render(self) -> dict[str, Any]:
@@ -2627,7 +2628,7 @@ class SidebarMenuSubButton(Component):
                 "isActive": self.is_active,
                 "size": self.size,
                 "href": self.href,
-                "onClick": self.on_click.serialize() if self.on_click else None,
+                "onClick": serialize_action(self.on_click),
                 "class_name": self.class_name,
                 **self._serialize_extra_props(),
             },
@@ -2767,7 +2768,7 @@ class SidebarTrigger(Component):
             "type": self.component_type,
             "id": self.id,
             "props": {
-                "onClick": self.on_click.serialize() if self.on_click else None,
+                "onClick": serialize_action(self.on_click),
                 "class_name": self.class_name,
                 **self._serialize_extra_props(),
             },

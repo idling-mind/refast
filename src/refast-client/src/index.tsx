@@ -54,7 +54,6 @@ export {
   Heading,
   Paragraph,
   Link,
-  Code,
   BlockQuote,
   List,
   ListItem,

@@ -2,8 +2,10 @@
 
 import inspect
 import logging
+import re
 import urllib.parse
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from fastapi import (
@@ -17,7 +19,7 @@ from fastapi import (
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import ValidationError
 
-from refast.assets import STATIC_DIR, render_html_shell
+from refast.assets import STATIC_DIR, get_static_file_version, render_html_shell
 from refast.routing.callbacks import (  # noqa: F401
     _filter_callback_kwargs,
     _filter_client_data,
@@ -79,6 +81,36 @@ def _parse_url(raw_path: str) -> tuple[str, dict[str, str], str]:
         {k: v[-1] for k, v in urllib.parse.parse_qs(qs).items()} if qs else {}
     )
     return pathname, query_params, qs
+
+
+_IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
+_REVALIDATE_CACHE_CONTROL = "no-cache"
+_HASHED_STATIC_ASSET_RE = re.compile(r"^refast-.+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$")
+_UNHASHED_ENTRY_ASSETS = frozenset(
+    {"refast-client.js", "refast-client-core.js", "refast-client.css"}
+)
+
+
+def _is_hashed_static_asset(filename: str) -> bool:
+    """Return True if *filename* is a Vite content-hashed chunk or asset."""
+    return filename not in _UNHASHED_ENTRY_ASSETS and bool(
+        _HASHED_STATIC_ASSET_RE.fullmatch(filename)
+    )
+
+
+def _etag_matches(if_none_match: str, etag: str | None) -> bool:
+    """Return True if an If-None-Match header matches the given ETag."""
+    if not etag:
+        return False
+    for candidate in if_none_match.split(","):
+        token = candidate.strip()
+        if token == "*":
+            return True
+        if token.startswith("W/"):
+            token = token[2:].strip()
+        if token == etag:
+            return True
+    return False
 
 
 def _media_type_for_suffix(suffix: str) -> str:
@@ -150,7 +182,7 @@ class RefastRouter:
         )
 
     async def _static_handler(self, request: Request, filename: str) -> Response:
-        """Serve static files, with support for pre-compressed variants."""
+        """Serve static files with pre-compressed variants, cache headers, and ETag 304s."""
         if not filename or "\x00" in filename or "\\" in filename or filename.startswith("/"):
             return HTMLResponse(content="Not Found", status_code=404)
 
@@ -169,33 +201,52 @@ class RefastRouter:
         suffix = resolved.suffix.lower()
         content_type = _media_type_for_suffix(suffix)
 
-        # Try pre-compressed variant using async FileResponse (never blocks event loop)
-        accept_encoding = request.headers.get("accept-encoding", "")
-        if suffix in (".js", ".css", ".json", ".svg", ".html"):
-            if "br" in accept_encoding:
-                br_path = resolved.with_suffix(resolved.suffix + ".br")
-                if br_path.is_file():
-                    return FileResponse(
-                        br_path,
-                        media_type=content_type,
-                        headers={
-                            "Content-Encoding": "br",
-                            "Vary": "Accept-Encoding",
-                        },
-                    )
-            if "gzip" in accept_encoding:
-                gz_path = resolved.with_suffix(resolved.suffix + ".gz")
-                if gz_path.is_file():
-                    return FileResponse(
-                        gz_path,
-                        media_type=content_type,
-                        headers={
-                            "Content-Encoding": "gzip",
-                            "Vary": "Accept-Encoding",
-                        },
-                    )
+        version_param = request.query_params.get("v")
+        is_immutable = _is_hashed_static_asset(filename)
+        if not is_immutable and version_param and filename in _UNHASHED_ENTRY_ASSETS:
+            expected_version = get_static_file_version(
+                filename,
+                use_cache=not self.app.debug,
+                static_dir=STATIC_DIR,
+            )
+            is_immutable = expected_version is not None and version_param == expected_version
 
-        return FileResponse(resolved, media_type=content_type)
+        headers: dict[str, str] = {
+            "Cache-Control": (
+                _IMMUTABLE_CACHE_CONTROL if is_immutable else _REVALIDATE_CACHE_CONTROL
+            )
+        }
+
+        target_path: Path = resolved
+        if suffix in (".js", ".css", ".json", ".svg", ".html"):
+            headers["Vary"] = "Accept-Encoding"
+            accept_encoding = request.headers.get("accept-encoding", "")
+            for encoding, ext in (("br", ".br"), ("gzip", ".gz")):
+                if encoding in accept_encoding:
+                    compressed_path = resolved.with_suffix(resolved.suffix + ext)
+                    if compressed_path.is_file():
+                        target_path = compressed_path
+                        headers["Content-Encoding"] = encoding
+                        break
+
+        stat_result = target_path.stat()
+        response = FileResponse(
+            target_path,
+            media_type=content_type,
+            headers=headers,
+            stat_result=stat_result,
+        )
+
+        if_none_match = request.headers.get("if-none-match")
+        if if_none_match and _etag_matches(if_none_match, response.headers.get("etag")):
+            not_modified_headers = {
+                k: v
+                for k, v in response.headers.items()
+                if k.lower() in ("etag", "last-modified", "cache-control", "vary")
+            }
+            return Response(status_code=304, headers=not_modified_headers)
+
+        return response
 
     async def _extension_static_handler(self, extension_name: str, filename: str) -> Response:
         """Serve static files from extensions."""

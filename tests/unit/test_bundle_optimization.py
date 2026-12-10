@@ -329,6 +329,70 @@ class TestStaticHandlerCompression:
 
         assert response.status_code == 404
 
+    def test_cache_control_for_entry_and_hashed_assets(self, preloaded_features_app, tmp_path):
+        from refast.assets import get_static_file_version
+
+        entry_js = tmp_path / "refast-client.js"
+        entry_js.write_bytes(b"import './refast-bootstrap-Gj19l8bU.js';")
+        hashed_js = tmp_path / "refast-bootstrap-Gj19l8bU.js"
+        hashed_js.write_bytes(b"export const x = 1;")
+        dashed_hashed_js = tmp_path / "refast-DebugPanel-C0-ts3-D.js"
+        dashed_hashed_js.write_bytes(b"export const y = 2;")
+
+        version = get_static_file_version("refast-client.js", use_cache=False, static_dir=tmp_path)
+        client, _ = preloaded_features_app()
+
+        with patch("refast.router.STATIC_DIR", tmp_path):
+            unversioned_resp = client.get("/ui/static/refast-client.js")
+            stale_resp = client.get("/ui/static/refast-client.js?v=stale0000000")
+            versioned_resp = client.get(f"/ui/static/refast-client.js?v={version}")
+            hashed_resp = client.get("/ui/static/refast-bootstrap-Gj19l8bU.js")
+            dashed_hashed_resp = client.get("/ui/static/refast-DebugPanel-C0-ts3-D.js")
+
+        assert unversioned_resp.headers.get("Cache-Control") == "no-cache"
+        assert stale_resp.headers.get("Cache-Control") == "no-cache"
+        assert (
+            versioned_resp.headers.get("Cache-Control")
+            == "public, max-age=31536000, immutable"
+        )
+        assert (
+            hashed_resp.headers.get("Cache-Control") == "public, max-age=31536000, immutable"
+        )
+        assert (
+            dashed_hashed_resp.headers.get("Cache-Control")
+            == "public, max-age=31536000, immutable"
+        )
+
+    def test_etag_if_none_match_returns_304(self, preloaded_features_app, tmp_path):
+        static = self._setup_static(tmp_path)
+        client, _ = preloaded_features_app()
+
+        with patch("refast.router.STATIC_DIR", static):
+            first = client.get("/ui/static/test.js", headers={"Accept-Encoding": "identity"})
+            assert first.status_code == 200
+            etag = first.headers.get("ETag")
+            assert etag
+
+            not_modified = client.get(
+                "/ui/static/test.js",
+                headers={"Accept-Encoding": "identity", "If-None-Match": etag},
+            )
+            weak_not_modified = client.get(
+                "/ui/static/test.js",
+                headers={"Accept-Encoding": "identity", "If-None-Match": f"W/{etag}"},
+            )
+            mismatch = client.get(
+                "/ui/static/test.js",
+                headers={"Accept-Encoding": "identity", "If-None-Match": '"different"'},
+            )
+
+        assert not_modified.status_code == 304
+        assert not_modified.headers.get("ETag") == etag
+        assert not_modified.headers.get("Cache-Control") == "no-cache"
+        assert not_modified.headers.get("Vary") == "Accept-Encoding"
+        assert weak_not_modified.status_code == 304
+        assert mismatch.status_code == 200
+
 
 # ═══════════════════════════════════════════════════════════════════════════
 # ALL_FEATURE_CHUNKS constant

@@ -1,5 +1,6 @@
 """Tests for static file serving and asset bundling."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -86,15 +87,16 @@ class TestAssetShellRendering:
     """Test asset shell rendering in different client modes."""
 
     def test_render_shell_full_mode(self):
-        """Test HTML shell in full mode loads refast-client.js."""
+        """Test HTML shell in full mode loads versioned refast-client.js."""
         app = RefastApp(client_mode="full")
         html = render_html_shell(app)
-        assert 'src="/static/refast-client.js"' in html
-        assert 'src="/static/refast-client-core.js"' not in html
+        assert re.search(r'src="/static/refast-client\.js\?v=[0-9a-f]{12}"', html)
+        assert re.search(r'href="/static/refast-client\.css\?v=[0-9a-f]{12}"', html)
+        assert "refast-client-core.js" not in html
 
     def test_render_shell_core_mode(self):
-        """Test HTML shell in core mode loads refast-client-core.js."""
+        """Test HTML shell in core mode loads versioned refast-client-core.js."""
         app = RefastApp(client_mode="core")
         html = render_html_shell(app)
-        assert 'src="/static/refast-client-core.js"' in html
-        assert 'src="/static/refast-client.js"' not in html
+        assert re.search(r'src="/static/refast-client-core\.js\?v=[0-9a-f]{12}"', html)
+        assert "/static/refast-client.js" not in html

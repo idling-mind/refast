@@ -10,10 +10,12 @@ import pytest
 from refast import RefastApp
 from refast.assets import (
     ALL_FEATURE_CHUNKS,
+    _asset_version_cache,
     _client_css_cache,
     _load_manifest,
     _manifest_cache,
     _safe_json_for_script,
+    get_static_file_version,
     render_html_shell,
 )
 from refast.extensions import Extension
@@ -304,6 +306,7 @@ class TestManifestAndCssCaching:
     def setup_method(self):
         _manifest_cache.clear()
         _client_css_cache.clear()
+        _asset_version_cache.clear()
 
     def test_manifest_cache_hits_and_invalidates_on_mtime_change(self, tmp_path):
         manifest_path = tmp_path / "manifest.json"
@@ -374,3 +377,26 @@ class TestManifestAndCssCaching:
                     render_html_shell(debug_app)
                     assert mock_read.call_count == 3
                     assert mock_exists.call_count == 3
+
+    def test_asset_version_cache_hits_and_invalidates_on_change(self, tmp_path):
+        entry_js = tmp_path / "refast-client.js"
+        entry_js.write_bytes(b"console.log('v1');")
+
+        with patch.object(Path, "read_bytes", wraps=entry_js.read_bytes) as mock_read_bytes:
+            v1 = get_static_file_version("refast-client.js", use_cache=True, static_dir=tmp_path)
+            v1_cached = get_static_file_version(
+                "refast-client.js", use_cache=True, static_dir=tmp_path
+            )
+            assert v1 is not None and len(v1) == 12
+            assert v1 == v1_cached
+            assert mock_read_bytes.call_count == 1
+
+            entry_js.write_bytes(b"console.log('v2-updated');")
+            old_mtime = entry_js.stat().st_mtime_ns
+            os.utime(entry_js, ns=(old_mtime + 1_000_000_000, old_mtime + 1_000_000_000))
+
+            v2 = get_static_file_version("refast-client.js", use_cache=True, static_dir=tmp_path)
+            assert v2 is not None and v2 != v1
+            assert mock_read_bytes.call_count == 2
+
+        assert get_static_file_version("missing.js", use_cache=True, static_dir=tmp_path) is None

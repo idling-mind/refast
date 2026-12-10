@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import re
@@ -48,6 +49,7 @@ ALL_FEATURE_CHUNKS = frozenset(
 _MAX_ASSET_CACHE_ENTRIES = 32
 _manifest_cache: dict[Path, tuple[int, dict[str, Any]]] = {}
 _client_css_cache: dict[Path, tuple[int, bool]] = {}
+_asset_version_cache: dict[Path, tuple[int, int, str]] = {}
 
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 _CSP_NONCE_RE = re.compile(r"^[A-Za-z0-9+/_=-]+$")
@@ -171,6 +173,49 @@ def _has_client_css(use_cache: bool = True) -> bool:
         _client_css_cache.clear()
     _client_css_cache[client_css_path] = (dir_mtime_ns, exists)
     return exists
+
+
+def get_static_file_version(
+    filename: str,
+    use_cache: bool = True,
+    static_dir: Path | None = None,
+) -> str | None:
+    """Return a short content hash for a static asset, cached by mtime and size.
+
+    Returns ``None`` if the file does not exist or is not a regular file.
+    """
+    base_dir = static_dir if static_dir is not None else STATIC_DIR
+    file_path = base_dir / filename
+    try:
+        st = file_path.stat()
+    except OSError:
+        _asset_version_cache.pop(file_path, None)
+        return None
+
+    if not stat.S_ISREG(st.st_mode):
+        return None
+
+    mtime_ns = st.st_mtime_ns
+    size = st.st_size
+    if use_cache:
+        cached = _asset_version_cache.get(file_path)
+        if cached is not None and cached[0] == mtime_ns and cached[1] == size:
+            return cached[2]
+
+    digest = hashlib.sha256(file_path.read_bytes()).hexdigest()[:12]
+    if use_cache:
+        if len(_asset_version_cache) >= _MAX_ASSET_CACHE_ENTRIES:
+            _asset_version_cache.clear()
+        _asset_version_cache[file_path] = (mtime_ns, size, digest)
+    return digest
+
+
+def _versioned_static_url(filename: str, use_cache: bool = True) -> str:
+    """Build a ``/static/<filename>`` URL with a ``?v=<hash>`` query string when available."""
+    version = get_static_file_version(filename, use_cache=use_cache)
+    if version:
+        return f"/static/{filename}?v={version}"
+    return f"/static/{filename}"
 
 
 def _chunk_feature(file_name: str, entry: dict[str, Any]) -> str | None:
@@ -320,19 +365,22 @@ def render_html_shell(app: RefastApp, csp_nonce: str | None = None) -> str:
     chunk_files = _get_chunk_files(manifest, startup_features, app.client_mode)
 
     # Build script tags — entry is type="module", chunks are modulepreload
-    client_css = (
-        '<link rel="stylesheet" href="/static/refast-client.css">' if has_client_css else ""
+    client_css_url = html.escape(
+        _versioned_static_url("refast-client.css", use_cache=use_cache),
+        quote=True,
     )
+    client_css = f'<link rel="stylesheet" href="{client_css_url}">' if has_client_css else ""
 
     # The entry module + feature chunks
     script_tags: list[str] = []
     preload_tags: list[str] = []
     entry_js = "refast-client.js" if app.client_mode == "full" else "refast-client-core.js"
     for f in chunk_files:
-        safe_path = html.escape(f"/static/{f}", quote=True)
         if f == entry_js:
+            safe_path = html.escape(_versioned_static_url(f, use_cache=use_cache), quote=True)
             script_tags.append(f'<script type="module" src="{safe_path}"></script>')
         else:
+            safe_path = html.escape(f"/static/{f}", quote=True)
             preload_tags.append(f'<link rel="modulepreload" href="{safe_path}">')
 
     # Collect extension assets and metadata

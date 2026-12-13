@@ -205,6 +205,52 @@ describe('Typography security & resilience', () => {
       expect(container).toHaveTextContent('OK');
     });
 
+    it('preserves Mermaid v11 foreignObject HTML labels while still stripping XSS inside them', async () => {
+      mermaidRenderMock.mockResolvedValueOnce({
+        svg: [
+          '<svg xmlns="http://www.w3.org/2000/svg">',
+          '<g class="node default">',
+          '<rect class="basic label-container" width="120" height="54" />',
+          '<g class="label">',
+          '<foreignObject width="90" height="24">',
+          '<div xmlns="http://www.w3.org/1999/xhtml">',
+          '<span class="nodeLabel"><p>FastAPI App</p></span>',
+          '<img src="x" onerror="alert(1)" />',
+          '<a href="javascript:alert(2)">Bad Link</a>',
+          '<script>alert(3)</script>',
+          '</div>',
+          '</foreignObject>',
+          '</g>',
+          '</g>',
+          '<g class="edgeLabel">',
+          '<g class="label">',
+          '<foreignObject width="68" height="24">',
+          '<div xmlns="http://www.w3.org/1999/xhtml"><span class="edgeLabel"><p>HTTP/WS</p></span></div>',
+          '</foreignObject>',
+          '</g>',
+          '</g>',
+          '</svg>',
+        ].join(''),
+      });
+
+      const { container } = render(<MermaidDiagram code="graph TD; A-->|HTTP/WS|B;" theme="dark" />);
+
+      await waitFor(() => {
+        expect(container.querySelector('svg')).toBeInTheDocument();
+      });
+
+      expect(container.querySelectorAll('foreignObject').length).toBe(2);
+      expect(container).toHaveTextContent('FastAPI App');
+      expect(container).toHaveTextContent('HTTP/WS');
+      expect(container.querySelector('script')).toBeNull();
+      const img = container.querySelector('img');
+      expect(img).not.toBeNull();
+      expect(img).not.toHaveAttribute('onerror');
+      const link = container.querySelector('a');
+      expect(link).not.toBeNull();
+      expect(link).not.toHaveAttribute('href');
+    });
+
     it('resets error state and recovers when streaming code transitions from invalid to valid', async () => {
       mermaidRenderMock
         .mockRejectedValueOnce(new Error('Parse error: incomplete graph'))

@@ -399,6 +399,27 @@ export function Code({
 }
 
 /**
+ * DOMPurify configuration for Mermaid SVG output.
+ * Mermaid v11 renders node, edge, and cluster labels inside SVG
+ * `<foreignObject>` elements containing HTML (`<div>`, `<span>`, `<p>`).
+ * Requiring `html: true`, `ADD_TAGS: ['foreignobject']`, and
+ * `HTML_INTEGRATION_POINTS: { foreignobject: true }` preserves those labels
+ * while still stripping unsafe elements, event handlers, and URIs.
+ */
+type MermaidDomPurifyConfig = NonNullable<
+  Parameters<typeof import('dompurify').default.sanitize>[1]
+> & {
+  HTML_INTEGRATION_POINTS?: Record<string, boolean>;
+};
+
+const MERMAID_DOMPURIFY_CONFIG: MermaidDomPurifyConfig = {
+  USE_PROFILES: { svg: true, svgFilters: true, html: true },
+  ADD_TAGS: ['foreignobject'],
+  ADD_ATTR: ['dominant-baseline'],
+  HTML_INTEGRATION_POINTS: { foreignobject: true },
+};
+
+/**
  * Component that lazy-loads Mermaid and renders a sanitized SVG diagram.
  */
 export interface MermaidDiagramProps {
@@ -433,9 +454,10 @@ export function MermaidDiagram({ code, theme }: MermaidDiagramProps) {
 
         const uniqueId = `mermaid-${Math.random().toString(36).slice(2)}`;
         const { svg: renderedSvg } = await mermaidLib.render(uniqueId, code);
-        const sanitizedSvg = DOMPurify.sanitize(renderedSvg, {
-          USE_PROFILES: { svg: true, svgFilters: true },
-        });
+        const sanitizedSvg = DOMPurify.sanitize(
+          renderedSvg,
+          MERMAID_DOMPURIFY_CONFIG
+        );
 
         if (!cancelled) {
           setSvg(sanitizedSvg);

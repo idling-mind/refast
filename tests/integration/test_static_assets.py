@@ -2,13 +2,19 @@
 
 import re
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from refast import Context, RefastApp
-from refast.assets import render_html_shell
+from refast.assets import (
+    _asset_version_cache,
+    _client_css_cache,
+    _manifest_cache,
+    render_html_shell,
+)
 from refast.components import Text
 from refast.router import STATIC_DIR
 
@@ -86,17 +92,60 @@ class TestBuildScript:
 class TestAssetShellRendering:
     """Test asset shell rendering in different client modes."""
 
+    def setup_method(self):
+        _manifest_cache.clear()
+        _client_css_cache.clear()
+        _asset_version_cache.clear()
+
     def test_render_shell_full_mode(self):
-        """Test HTML shell in full mode loads versioned refast-client.js."""
+        """Test HTML shell in full mode loads refast-client.js."""
         app = RefastApp(client_mode="full")
         html = render_html_shell(app)
-        assert re.search(r'src="/static/refast-client\.js\?v=[0-9a-f]{12}"', html)
-        assert re.search(r'href="/static/refast-client\.css\?v=[0-9a-f]{12}"', html)
+        if (STATIC_DIR / "refast-client.js").is_file():
+            assert re.search(r'src="/static/refast-client\.js\?v=[0-9a-f]{12}"', html)
+        else:
+            assert 'src="/static/refast-client.js"' in html
+        if (STATIC_DIR / "refast-client.css").is_file():
+            assert re.search(r'href="/static/refast-client\.css\?v=[0-9a-f]{12}"', html)
         assert "refast-client-core.js" not in html
 
     def test_render_shell_core_mode(self):
-        """Test HTML shell in core mode loads versioned refast-client-core.js."""
+        """Test HTML shell in core mode loads refast-client-core.js."""
         app = RefastApp(client_mode="core")
         html = render_html_shell(app)
-        assert re.search(r'src="/static/refast-client-core\.js\?v=[0-9a-f]{12}"', html)
+        if (STATIC_DIR / "refast-client-core.js").is_file():
+            assert re.search(r'src="/static/refast-client-core\.js\?v=[0-9a-f]{12}"', html)
+        else:
+            assert 'src="/static/refast-client-core.js"' in html
         assert "/static/refast-client.js" not in html
+
+    def test_render_shell_appends_version_query_when_assets_exist(self, tmp_path):
+        """Test HTML shell appends ?v=<hash> when entry JS/CSS files exist on disk."""
+        (tmp_path / "refast-client.js").write_bytes(b"console.log('full');")
+        (tmp_path / "refast-client-core.js").write_bytes(b"console.log('core');")
+        (tmp_path / "refast-client.css").write_bytes(b"body { color: #000; }")
+
+        with patch("refast.assets.STATIC_DIR", tmp_path):
+            full_html = render_html_shell(
+                RefastApp(client_mode="full", auto_discover_extensions=False)
+            )
+            core_html = render_html_shell(
+                RefastApp(client_mode="core", auto_discover_extensions=False)
+            )
+
+        assert re.search(r'src="/static/refast-client\.js\?v=[0-9a-f]{12}"', full_html)
+        assert re.search(r'href="/static/refast-client\.css\?v=[0-9a-f]{12}"', full_html)
+        assert re.search(r'src="/static/refast-client-core\.js\?v=[0-9a-f]{12}"', core_html)
+
+    def test_render_shell_omits_version_query_when_assets_missing(self, tmp_path):
+        """Test HTML shell omits ?v= when running without prebuilt static files."""
+        with patch("refast.assets.STATIC_DIR", tmp_path):
+            full_html = render_html_shell(
+                RefastApp(client_mode="full", auto_discover_extensions=False)
+            )
+            core_html = render_html_shell(
+                RefastApp(client_mode="core", auto_discover_extensions=False)
+            )
+
+        assert 'src="/static/refast-client.js"' in full_html
+        assert 'src="/static/refast-client-core.js"' in core_html
